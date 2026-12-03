@@ -18,6 +18,38 @@ function rewriteBuiltChunks(): Plugin {
 	}
 }
 
+function preloadServerRouteModules(): Plugin {
+	return {
+		name: 'kody-preload-server-route-modules',
+		transform(code, id) {
+			if (
+				!id.includes('/node_modules/react-router/dist/') ||
+				!code.includes('async function loadRouteModule(route, routeModulesCache)')
+			) {
+				return
+			}
+
+			const start = code.indexOf(
+				'async function loadRouteModule(route, routeModulesCache) {',
+			)
+			const end = code.indexOf('\n}', start)
+			if (start < 0 || end < 0) {
+				throw new Error('Could not locate React Router route module loader')
+			}
+
+			return {
+				code: `${code.slice(0, start)}async function loadRouteModule(route, routeModulesCache) {
+	if (route.id in routeModulesCache) {
+		return routeModulesCache[route.id]
+	}
+	throw new Error(\`Server route module "\${route.id}" is not in the preloaded build\`)
+}${code.slice(end + 2)}`,
+				map: null,
+			}
+		},
+	}
+}
+
 export default defineConfig({
 	root,
 	publicDir: false,
@@ -64,5 +96,5 @@ export default defineConfig({
 			},
 		},
 	},
-	plugins: [kodyStubs(), rewriteBuiltChunks()],
+	plugins: [kodyStubs(), preloadServerRouteModules(), rewriteBuiltChunks()],
 })
