@@ -49,7 +49,7 @@ export async function migrateStorage(
 	for (const migration of availableMigrations) {
 		const statements = splitSqlStatements(migration.sql).filter(
 			(statement) =>
-				!options.omitPragmaStatements || !/^\s*PRAGMA\b/i.test(statement),
+				!options.omitPragmaStatements || !isPragmaStatement(statement),
 		)
 		const checksum = checksumSql(migration.sql)
 		const state = migrationState.get(migration.name)
@@ -179,6 +179,22 @@ export function splitSqlStatements(sql: string) {
 		}
 	}
 	return statements
+}
+
+function isPragmaStatement(statement: string) {
+	let content = statement.trimStart()
+	while (content.startsWith('--') || content.startsWith('/*')) {
+		if (content.startsWith('--')) {
+			const lineEnd = content.search(/[\r\n]/)
+			if (lineEnd === -1) return false
+			content = content.slice(lineEnd).replace(/^(?:\r\n|\r|\n)/, '').trimStart()
+		} else {
+			const commentEnd = content.indexOf('*/', 2)
+			if (commentEnd === -1) return false
+			content = content.slice(commentEnd + 2).trimStart()
+		}
+	}
+	return /^PRAGMA\b/i.test(content)
 }
 
 async function getLegacyAppliedMigrations(storage: SqlStorage) {

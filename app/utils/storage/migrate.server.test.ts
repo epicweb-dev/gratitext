@@ -9,7 +9,7 @@ test('Kody migrations omit SQLite PRAGMAs rejected by atomic SQL batches', async
 	const storage: SqlStorage = {
 		sql: (query, params) => sqlite.sql(query, params),
 		sqlBatch: (entries) => {
-			if (entries.some(({ query }) => /^\s*PRAGMA\b/i.test(query))) {
+			if (entries.some(({ query }) => /\bPRAGMA\b/i.test(query))) {
 				throw new Error('Non-transactional PRAGMA rejected by sqlBatch.')
 			}
 			return sqlite.sqlBatch(entries)
