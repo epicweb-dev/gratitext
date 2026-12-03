@@ -1,0 +1,98 @@
+import type { AppLoadContext, ServerBuild } from 'react-router'
+
+const APEX_HOST = 'gratitext.app'
+const CANONICAL_HOST = `www.${APEX_HOST}`
+
+type RequestHandler = (
+	request: Request,
+	loadContext: AppLoadContext,
+) => Promise<Response>
+
+function createCspNonce() {
+	const bytes = crypto.getRandomValues(new Uint8Array(16))
+	return btoa(String.fromCharCode(...bytes))
+}
+
+function createRedirectResponse(location: string, status: number) {
+	return new Response(null, { status, headers: { Location: location } })
+}
+
+function createCsp(nonce: string) {
+	const connectSources = [
+		process.env.SENTRY_DSN ? '*.sentry.io' : null,
+		"'self'",
+	].filter(Boolean)
+
+	return [
+		`connect-src ${connectSources.join(' ')}`,
+		"font-src 'self'",
+		"frame-src 'self'",
+		"img-src 'self' data:",
+		`script-src 'strict-dynamic' 'self' 'nonce-${nonce}'`,
+		`script-src-attr 'nonce-${nonce}'`,
+		"default-src 'self'",
+		"base-uri 'self'",
+		"form-action 'self'",
+		"frame-ancestors 'self'",
+		"object-src 'none'",
+		"style-src 'self' https: 'unsafe-inline'",
+	].join(';')
+}
+
+function addHelmetHeaders(response: Response, nonce: string) {
+	const headers = new Headers(response.headers)
+	headers.set('Content-Security-Policy-Report-Only', createCsp(nonce))
+	headers.set('Cross-Origin-Opener-Policy', 'same-origin')
+	headers.set('Cross-Origin-Resource-Policy', 'same-origin')
+	headers.set('Origin-Agent-Cluster', '?1')
+	headers.set('Referrer-Policy', 'same-origin')
+	headers.set(
+		'Strict-Transport-Security',
+		'max-age=31536000; includeSubDomains',
+	)
+	headers.set('X-Content-Type-Options', 'nosniff')
+	headers.set('X-DNS-Prefetch-Control', 'off')
+	headers.set('X-Download-Options', 'noopen')
+	headers.set('X-Frame-Options', 'SAMEORIGIN')
+	headers.set('X-Permitted-Cross-Domain-Policies', 'none')
+	headers.set('X-XSS-Protection', '0')
+	if (process.env.ALLOW_INDEXING === 'false') {
+		headers.set('X-Robots-Tag', 'noindex, nofollow')
+	}
+
+	return new Response(response.body, {
+		headers,
+		status: response.status,
+		statusText: response.statusText,
+	})
+}
+
+export async function handleKodyRequest(
+	request: Request,
+	serverBuild: ServerBuild,
+	handleRequest: RequestHandler,
+) {
+	const url = new URL(request.url)
+	const host = request.headers.get('x-forwarded-host') ?? url.host
+	const originalUrl = `${url.pathname}${url.search}`
+
+	if (host === APEX_HOST) {
+		return createRedirectResponse(
+			`https://${CANONICAL_HOST}${originalUrl}`,
+			301,
+		)
+	}
+
+	if (
+		(request.method === 'GET' || request.method === 'HEAD') &&
+		url.pathname.endsWith('/') &&
+		url.pathname.length > 1
+	) {
+		const safePath = url.pathname.slice(0, -1).replace(/\/+/g, '/')
+		return createRedirectResponse(`${safePath}${url.search}`, 302)
+	}
+
+	const cspNonce = createCspNonce()
+	const response = await handleRequest(request, { cspNonce, serverBuild })
+	return addHelmetHeaders(response, cspNonce)
+}
