@@ -1,5 +1,5 @@
 {
-  "name": "gratitext",
+  "name": "@kentcdodds/gratitext",
   "private": true,
   "sideEffects": false,
   "type": "module",
@@ -33,7 +33,9 @@
     "benchmark:data": "bun ./scripts/benchmark-data-load.ts",
     "benchmark:perf": "bun ./scripts/benchmark-performance.ts",
     "backfill:recipient-schedules": "bun ./scripts/backfill-recipient-schedules.ts",
-    "validate": "run-p test lint typecheck test:e2e:run"
+    "validate": "run-p test lint typecheck test:e2e:run",
+    "build:kody": "run-s build:icons build:kody:app",
+    "build:kody:app": "KODY_BUILD=true react-router build"
   },
   "prettier": "@epic-web/config/prettier",
   "eslintIgnore": [
@@ -160,5 +162,16 @@
   },
   "prisma": {
     "seed": "bun prisma/seed.ts"
+  },
+  "exports": {
+    ".": "./kody/app.ts"
+  },
+  "kody": {
+    "id": "gratitext",
+    "description": "GratiText: send thoughtful gratitude texts on a schedule",
+    "app": {
+      "entry": "./kody/app.ts",
+      "assets": "./build-kody/client"
+    }
   }
 }

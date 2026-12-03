@@ -1,9 +1,7 @@
-import { PassThrough } from 'stream'
-import { createReadableStreamFromReadable } from '@react-router/node'
 import * as Sentry from '@sentry/react-router'
 import chalk from 'chalk'
 import { isbot } from 'isbot'
-import { renderToPipeableStream } from 'react-dom/server.node'
+import { renderToReadableStream } from 'react-dom/server.edge'
 import {
 	type ActionFunctionArgs,
 	type HandleDocumentRequestFunction,
@@ -71,45 +69,29 @@ export default async function handleRequest(...args: DocRequestArgs) {
 	// Handle session renewal for document requests
 	await handleSessionRenewal(request, responseHeaders)
 
-	const callbackName = isbot(request.headers.get('user-agent'))
-		? 'onAllReady'
-		: 'onShellReady'
-
 	const nonce = loadContext.cspNonce?.toString() ?? ''
-	return new Promise((resolve, reject) => {
-		let didError = false
-		// NOTE: this timing will only include things that are rendered in the shell
-		// and will not include suspended components and deferred loaders
-		const timings = makeTimings('render', 'renderToPipeableStream')
-
-		const { pipe, abort } = renderToPipeableStream(
-			<NonceProvider value={nonce}>
-				<ServerRouter context={remixContext} url={request.url} nonce={nonce} />
-			</NonceProvider>,
-			{
-				[callbackName]: () => {
-					const body = new PassThrough()
-					responseHeaders.set('Content-Type', 'text/html')
-					responseHeaders.append('Server-Timing', timings.toString())
-					resolve(
-						new Response(createReadableStreamFromReadable(body), {
-							headers: responseHeaders,
-							status: didError ? 500 : responseStatusCode,
-						}),
-					)
-					pipe(body)
-				},
-				onShellError: (err: unknown) => {
-					reject(err)
-				},
-				onError: () => {
-					didError = true
-				},
-				nonce,
+	const timings = makeTimings('render', 'renderToReadableStream')
+	let didError = false
+	const body = await renderToReadableStream(
+		<NonceProvider value={nonce}>
+			<ServerRouter context={remixContext} url={request.url} nonce={nonce} />
+		</NonceProvider>,
+		{
+			signal: AbortSignal.timeout(ABORT_DELAY),
+			onError: () => {
+				didError = true
 			},
-		)
-
-		setTimeout(abort, ABORT_DELAY)
+			nonce,
+		},
+	)
+	if (isbot(request.headers.get('user-agent'))) {
+		await body.allReady
+	}
+	responseHeaders.set('Content-Type', 'text/html')
+	responseHeaders.append('Server-Timing', timings.toString())
+	return new Response(body, {
+		headers: responseHeaders,
+		status: didError ? 500 : responseStatusCode,
 	})
 }
 

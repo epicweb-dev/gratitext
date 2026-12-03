@@ -3,15 +3,25 @@ import { sentryVitePlugin } from '@sentry/vite-plugin'
 import tailwindcss from '@tailwindcss/vite'
 import { glob } from 'glob'
 import { defineConfig } from 'vite'
+import { kodyStubs } from './kody/vite-plugin.ts'
 
 const MODE = process.env.NODE_ENV
+const KODY_BUILD = Boolean(process.env.KODY_BUILD)
 
 export default defineConfig(async (config) => ({
+	base: KODY_BUILD ? '/_assets/' : undefined,
+	ssr: KODY_BUILD
+		? {
+				target: 'webworker',
+				noExternal: true,
+				resolve: { conditions: ['workerd', 'worker', 'module', 'import'] },
+			}
+		: undefined,
 	build: {
 		cssMinify: MODE === 'production',
 
 		rollupOptions: {
-			input: config.isSsrBuild ? './server/app.ts' : undefined,
+			input: config.isSsrBuild && !KODY_BUILD ? './server/app.ts' : undefined,
 			external: [/node:.*/, /bun:.*/, 'stream', 'crypto', 'fsevents'],
 		},
 
@@ -29,6 +39,7 @@ export default defineConfig(async (config) => ({
 		},
 	},
 	plugins: [
+		KODY_BUILD ? kodyStubs() : null,
 		tailwindcss(),
 		reactRouter(),
 		process.env.SENTRY_AUTH_TOKEN
