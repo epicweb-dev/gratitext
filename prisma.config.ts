@@ -7,9 +7,6 @@ export default defineConfig({
 		path: 'prisma/migrations',
 		seed: 'bun prisma/seed.ts',
 	},
-	typedSql: {
-		path: 'prisma/sql',
-	},
 	datasource: {
 		url: process.env.DATABASE_URL || 'file:./prisma/sqlite.db',
 	},

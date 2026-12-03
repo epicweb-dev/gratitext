@@ -29,7 +29,7 @@ lease:
     key: 'epic-stack-litefs/${FLY_APP_NAME}'
 
 exec:
-  - cmd: /myapp/node_modules/.bin/prisma migrate deploy
+  - cmd: bun run migrate:local
     if-candidate: true
 
   # Set the journal mode for the database to WAL. This reduces concurrency deadlock issues

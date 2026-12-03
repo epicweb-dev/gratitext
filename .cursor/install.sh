@@ -36,7 +36,7 @@ needs_seed=false
 [ -f prisma/sqlite.db ] || needs_seed=true
 bun run setup:env
 if [ "$needs_seed" = true ]; then
-	bunx prisma db seed
+	bun prisma/seed.ts
 fi
 
 # `--with-deps` can stall after the download finishes; the browser itself is

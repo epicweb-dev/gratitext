@@ -18,7 +18,7 @@
 -- Instead, invalid/missing schedules use NEXT_SCHEDULE_SENTINEL_DATE (9999-12-31),
 -- which is always > $1 (reminderCutoff), so they're naturally filtered out.
 --
--- @param {DateTime} $1 - The reminder cutoff time (now + 30 minutes)
+-- @param {DateTime} $1 - The ISO-8601 reminder cutoff time (now + 30 minutes)
 SELECT
   r.id,
   r.name,

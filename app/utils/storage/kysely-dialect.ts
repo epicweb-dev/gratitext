@@ -141,7 +141,7 @@ function parseDate(value: unknown): Date | unknown {
 	if (value instanceof Date) return value
 	if (typeof value === 'number') return new Date(value)
 	if (typeof value === 'string') {
-		if (/^-?\d{10,}$/.test(value)) return new Date(Number(value))
+		if (/^-?\d+$/.test(value)) return new Date(Number(value))
 		const parsed = new Date(value)
 		if (!Number.isNaN(parsed.getTime())) return parsed
 	}

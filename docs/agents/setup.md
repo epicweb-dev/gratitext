@@ -17,14 +17,14 @@ bun run setup:local
 The `bun run setup:local` script does the following:
 
 - Build the app
-- Ensure the Prisma DB is present
-- Generate the Prisma SQL
-- Migrate the DB
+- Apply pending SQL migrations to the local SQLite database
 - Seed the DB
 - Install the Playwright browsers
 
 For CI-like setup (used in GitHub Actions), run `bun run setup:env` to copy the
-env file, migrate the DB, generate Prisma SQL, and build icons.
+env file, migrate the DB, and build icons. `prisma/schema.prisma` and
+`prisma/migrations/` remain the schema and migration-authoring sources; app
+queries use Kysely over `SqlStorage`.
 
 You can then run `bun run validate` to verify everything is working before you
 get started working.

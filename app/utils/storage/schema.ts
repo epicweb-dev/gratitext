@@ -25,7 +25,7 @@ export interface DB {
 		username: string
 		name: OptionalStringColumn
 		stripeId: OptionalStringColumn
-		createdAt: Generated<DateTimeColumn>
+		createdAt: Generated<Date>
 		updatedAt: DateTimeColumn
 	}
 	Password: {
@@ -35,7 +35,7 @@ export interface DB {
 	Session: {
 		id: string
 		expirationDate: DateTimeColumn
-		createdAt: Generated<DateTimeColumn>
+		createdAt: Generated<Date>
 		updatedAt: DateTimeColumn
 		userId: string
 	}
@@ -45,19 +45,19 @@ export interface DB {
 		entity: string
 		access: string
 		description: Generated<string>
-		createdAt: Generated<DateTimeColumn>
+		createdAt: Generated<Date>
 		updatedAt: DateTimeColumn
 	}
 	Role: {
 		id: string
 		name: string
 		description: Generated<string>
-		createdAt: Generated<DateTimeColumn>
+		createdAt: Generated<Date>
 		updatedAt: DateTimeColumn
 	}
 	Verification: {
 		id: string
-		createdAt: Generated<DateTimeColumn>
+		createdAt: Generated<Date>
 		type: string
 		target: string
 		secret: string
@@ -79,7 +79,7 @@ export interface DB {
 		lastRemindedAt: OptionalDateTimeColumn
 		lastSentAt: OptionalDateTimeColumn
 		disabled: DefaultBooleanColumn
-		createdAt: Generated<DateTimeColumn>
+		createdAt: Generated<Date>
 		updatedAt: DateTimeColumn
 		userId: string
 	}
@@ -89,20 +89,20 @@ export interface DB {
 		sentAt: OptionalDateTimeColumn
 		order: number
 		twilioId: OptionalStringColumn
-		createdAt: Generated<DateTimeColumn>
+		createdAt: Generated<Date>
 		updatedAt: DateTimeColumn
 		recipientId: string
 	}
 	SourceNumber: {
 		id: string
 		phoneNumber: string
-		createdAt: Generated<DateTimeColumn>
+		createdAt: Generated<Date>
 		updatedAt: DateTimeColumn
 	}
 	OptOut: {
 		id: string
 		phoneNumber: string
-		createdAt: Generated<DateTimeColumn>
+		createdAt: Generated<Date>
 		updatedAt: DateTimeColumn
 	}
 	_PermissionToRole: {

@@ -155,7 +155,7 @@ jobs:
 
       - name: 🌱 Seed Database
         if: steps.db-cache.outputs.cache-hit != 'true'
-        run: bunx prisma db seed
+        run: bun prisma/seed.ts
         env:
           MINIMAL_SEED: true
 

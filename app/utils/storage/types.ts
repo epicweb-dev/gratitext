@@ -21,7 +21,3 @@ export interface SqlStorage {
 	sql(query: string, params?: SqlParams): Promise<SqlResult>
 	sqlBatch(entries: SqlBatchEntry[]): Promise<SqlResult[]>
 }
-
-declare module 'kody:runtime' {
-	export function packageStorage(): SqlStorage
-}

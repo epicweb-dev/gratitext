@@ -1,7 +1,6 @@
 const placeholders: Record<string, string> = {
 	NODE_ENV: 'production',
 	DATABASE_PATH: 'kody-storage',
-	DATABASE_URL: 'kody-storage',
 	CACHE_DATABASE_PATH: 'kody-storage',
 	SESSION_SECRET: 'kody-spike-placeholder',
 	INTERNAL_COMMAND_TOKEN: 'kody-spike-placeholder',
