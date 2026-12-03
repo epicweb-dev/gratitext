@@ -90,22 +90,32 @@ export async function clearAll() {
 /** Inserts rows for one table. Each row is one statement; 50 statements per atomic batch. */
 export async function insertRows({ table, rows }: { table: string; rows: Row[] }) {
 	if (!TABLES.some((t) => t.name === table)) throw new Error(`Unknown table ${table}`)
+	if (rows.length === 0) return { table, inserted: 0 }
 	const storage = packageStorage()
-	let inserted = 0
-	for (let i = 0; i < rows.length; i += 50) {
-		const entries = rows.slice(i, i + 50).map((raw) => {
-			const row = normalizeRow(raw)
-			const columns = Object.keys(row)
-			if (columns.length > 100) throw new Error(`Too many columns in ${table}`)
-			return {
-				query: `INSERT INTO ${quote(table)} (${columns.map(quote).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
-				params: columns.map((c) => row[c]!),
-			}
-		})
-		await storage.sqlBatch(entries)
-		inserted += entries.length
+	const normalized = rows.map(normalizeRow)
+	const columns = Object.keys(normalized[0]!)
+	for (const row of normalized) {
+		if (Object.keys(row).join(',') !== columns.join(',')) {
+			throw new Error(`Inconsistent columns in ${table}`)
+		}
 	}
-	return { table, inserted }
+	if (columns.length > 100) throw new Error(`Too many columns in ${table}`)
+	// Multi-row INSERTs: at most 100 params per statement, 50 statements per atomic batch.
+	const rowsPerStatement = Math.floor(100 / columns.length)
+	const columnList = columns.map(quote).join(', ')
+	const placeholders = `(${columns.map(() => '?').join(', ')})`
+	const entries: { query: string; params: Array<string | number | null> }[] = []
+	for (let i = 0; i < normalized.length; i += rowsPerStatement) {
+		const chunk = normalized.slice(i, i + rowsPerStatement)
+		entries.push({
+			query: `INSERT INTO ${quote(table)} (${columnList}) VALUES ${chunk.map(() => placeholders).join(', ')}`,
+			params: chunk.flatMap((row) => columns.map((c) => row[c]!)),
+		})
+	}
+	for (let i = 0; i < entries.length; i += 50) {
+		await storage.sqlBatch(entries.slice(i, i + 50))
+	}
+	return { table, inserted: normalized.length }
 }
 
 /** Reads every imported table back from Kody storage and digests it. */
