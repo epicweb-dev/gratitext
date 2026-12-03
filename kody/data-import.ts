@@ -4,6 +4,9 @@
 import { packageStorage } from 'kody:runtime'
 
 type Row = Record<string, unknown>
+const clearConfirmation = 'clear-all-gratitext-data'
+const insertConfirmation = 'import-gratitext-data'
+const maxRowsPerInsert = 2000
 
 export const TABLES: ReadonlyArray<{ name: string; key: readonly string[] }> = [
 	{ name: 'Role', key: ['id'] },
@@ -80,16 +83,33 @@ function quote(identifier: string) {
 }
 
 /** Deletes all app rows (sessions included) in FK-safe order. Leaves _kody_migrations. */
-export async function clearAll() {
+export async function clearAll(confirm: string) {
+	if (confirm !== clearConfirmation) {
+		throw new Error('Clear requires explicit confirmation.')
+	}
 	const storage = packageStorage()
 	const names = ['Session', ...TABLES.map((t) => t.name)].reverse()
 	await storage.sqlBatch(names.map((name) => ({ query: `DELETE FROM ${quote(name)}` })))
 	return { cleared: names }
 }
 
-/** Inserts rows for one table. Each row is one statement; 50 statements per atomic batch. */
-export async function insertRows({ table, rows }: { table: string; rows: Row[] }) {
+/** Inserts up to 2,000 rows for one table with 50 statements per atomic batch. */
+export async function insertRows({
+	table,
+	rows,
+	confirm,
+}: {
+	table: string
+	rows: Row[]
+	confirm: string
+}) {
+	if (confirm !== insertConfirmation) {
+		throw new Error('Insert requires explicit confirmation.')
+	}
 	if (!TABLES.some((t) => t.name === table)) throw new Error(`Unknown table ${table}`)
+	if (rows.length > maxRowsPerInsert) {
+		throw new Error(`Insert is limited to ${maxRowsPerInsert} rows per call.`)
+	}
 	if (rows.length === 0) return { table, inserted: 0 }
 	const storage = packageStorage()
 	const normalized = rows.map(normalizeRow)
@@ -140,11 +160,11 @@ export async function verifyAll() {
 
 export default async function dataImport(
 	params:
-		| { action: 'clear' }
-		| { action: 'insert'; table: string; rows: Row[] }
+		| { action: 'clear'; confirm: string }
+		| { action: 'insert'; table: string; rows: Row[]; confirm: string }
 		| { action: 'verify' },
 ) {
-	if (params.action === 'clear') return clearAll()
+	if (params.action === 'clear') return clearAll(params.confirm)
 	if (params.action === 'insert') return insertRows(params)
 	if (params.action === 'verify') return verifyAll()
 	throw new Error('Unknown action')

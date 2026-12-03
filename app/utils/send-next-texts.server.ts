@@ -12,6 +12,8 @@ import {
 	sendTextToRecipient,
 } from './text.server.ts'
 
+const maxSmsSendsPerRun = 200
+
 export async function sendNextTexts() {
 	const reconciledRecipientIds = await reconcilePendingClaims()
 	const now = new Date()
@@ -39,8 +41,18 @@ export async function sendNextTexts() {
 
 	let dueSentCount = 0
 	let reminderSentCount = 0
-	for (const recipient of formattedRecipients) {
+	let smsAttemptCount = 0
+	let deferredRecipientCount = 0
+	for (const [recipientIndex, recipient] of formattedRecipients.entries()) {
 		if (reconciledRecipientIds.has(recipient.id)) continue
+		if (smsLive && smsAttemptCount >= maxSmsSendsPerRun) {
+			deferredRecipientCount = formattedRecipients
+				.slice(recipientIndex)
+				.filter(
+					(candidate) => !reconciledRecipientIds.has(candidate.id),
+				).length
+			break
+		}
 		let scheduleWindow: {
 			prevScheduledAt: Date
 			nextScheduledAt: Date
@@ -141,6 +153,7 @@ export async function sendNextTexts() {
 		}
 
 		if (!nextMessage && remind) {
+			smsAttemptCount++
 			const reminderResult = await sendReminderToRecipient({
 				recipientId: recipient.id,
 				scheduledAt: nextScheduledAt,
@@ -154,6 +167,7 @@ export async function sendNextTexts() {
 		}
 
 		if (shouldSendDueText && nextMessage) {
+			smsAttemptCount++
 			const result = await sendTextToRecipient({
 				recipientId: recipient.id,
 				messageId: nextMessage.id,
@@ -163,6 +177,12 @@ export async function sendNextTexts() {
 		}
 	}
 
+	if (deferredRecipientCount) {
+		console.info('Deferred recipients after per-run SMS send limit', {
+			limit: maxSmsSendsPerRun,
+			count: deferredRecipientCount,
+		})
+	}
 	if (reminderSentCount) console.log(`Sent ${reminderSentCount} reminders`)
 	if (dueSentCount) console.log(`Sent ${dueSentCount} due texts`)
 }

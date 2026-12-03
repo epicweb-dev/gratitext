@@ -15,7 +15,15 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
 	invariantResponse(sessionId, 'Invalid session', { status: 400 })
 
-	const customerId = await getCustomerIdFromSession(sessionId)
+	const user = await db
+		.selectFrom('User')
+		.select('phoneNumber')
+		.where('id', '=', userId)
+		.executeTakeFirstOrThrow()
+	const customerId = await getCustomerIdFromSession(sessionId, {
+		userId,
+		phoneNumber: user.phoneNumber,
+	})
 	await db
 		.updateTable('User')
 		.set({ stripeId: customerId, updatedAt: new Date() })

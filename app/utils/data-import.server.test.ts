@@ -25,14 +25,19 @@ test('imports and verifies 1,234 rows using migrated SQLite storage', async () =
 			omitPragmaStatements: true,
 		})
 
-		const { insertRows, tableDigest, verifyAll } =
-			await import('../../kody/data-import.ts')
+		const {
+			default: dataImport,
+			insertRows,
+			tableDigest,
+			verifyAll,
+		} = await import('../../kody/data-import.ts')
 		const firstTimestamp = Date.UTC(2025, 0, 1)
 		const userId = 'data-import-test-user'
 		const recipientId = 'data-import-test-recipient'
 
 		await insertRows({
 			table: 'User',
+			confirm: 'import-gratitext-data',
 			rows: [
 				{
 					id: userId,
@@ -47,6 +52,7 @@ test('imports and verifies 1,234 rows using migrated SQLite storage', async () =
 		})
 		await insertRows({
 			table: 'Recipient',
+			confirm: 'import-gratitext-data',
 			rows: [
 				{
 					id: recipientId,
@@ -84,14 +90,51 @@ test('imports and verifies 1,234 rows using migrated SQLite storage', async () =
 			}
 		})
 
-		await insertRows({ table: 'Message', rows: sourceRows })
-		const emptyInsert = await insertRows({ table: 'SendClaim', rows: [] })
+		await insertRows({
+			table: 'Message',
+			rows: sourceRows,
+			confirm: 'import-gratitext-data',
+		})
+		const emptyInsert = await insertRows({
+			table: 'SendClaim',
+			rows: [],
+			confirm: 'import-gratitext-data',
+		})
 		const verified = await verifyAll()
 		const expected = await tableDigest('Message', sourceRows)
 
 		expect(emptyInsert).toEqual({ table: 'SendClaim', inserted: 0 })
 		expect(verified.tables.Message).toEqual(expected)
 		expect(verified.tables.Message?.count).toBe(1234)
+		await expect(
+			dataImport(
+				{ action: 'clear' } as unknown as Parameters<typeof dataImport>[0],
+			),
+		).rejects.toThrow('Clear requires explicit confirmation.')
+		await expect(
+			insertRows({
+				table: 'Message',
+				rows: [],
+			} as unknown as Parameters<typeof insertRows>[0]),
+		).rejects.toThrow('Insert requires explicit confirmation.')
+		await expect(
+			dataImport({ action: 'clear', confirm: 'incorrect' }),
+		).rejects.toThrow('Clear requires explicit confirmation.')
+		await expect(
+			insertRows({
+				table: 'Message',
+				rows: [],
+				confirm: 'incorrect',
+			}),
+		).rejects.toThrow('Insert requires explicit confirmation.')
+		await expect(
+			insertRows({
+				table: 'Message',
+				rows: Array.from({ length: 2001 }, () => ({})),
+				confirm: 'import-gratitext-data',
+			}),
+		).rejects.toThrow('Insert is limited to 2000 rows per call.')
+		expect((await verifyAll()).tables.Message).toEqual(expected)
 	} finally {
 		storage.close()
 		mock.restore()

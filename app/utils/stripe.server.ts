@@ -11,21 +11,74 @@ function requiredConfig(name: string) {
 
 const SessionSchema = z.object({
 	customer: z.string(),
+	client_reference_id: z.string().nullable().optional(),
+	customer_details: z
+		.object({
+			phone: z.string().nullable().optional(),
+		})
+		.nullable()
+		.optional(),
 })
 
-export async function getCustomerIdFromSession(sessionId: string) {
+const StripeErrorResponseSchema = z.object({
+	error: z
+		.object({
+			code: z.string().nullish(),
+			type: z.string().nullish(),
+		})
+		.optional(),
+})
+
+const checkoutSessionIdPattern = /^cs_(test|live)_[A-Za-z0-9]+$/
+
+async function logStripeFailure(response: Response) {
+	const body: unknown = await response.json().catch(() => null)
+	const result = StripeErrorResponseSchema.safeParse(body)
+	console.error('Stripe request failed', {
+		status: response.status,
+		code: result.success ? (result.data.error?.code ?? null) : null,
+		type: result.success ? (result.data.error?.type ?? null) : null,
+	})
+}
+
+function normalizePhoneNumber(value: string) {
+	return value.replace(/\D/g, '')
+}
+
+export async function getCustomerIdFromSession(
+	sessionId: string,
+	owner: { userId: string; phoneNumber: string },
+) {
+	invariantResponse(checkoutSessionIdPattern.test(sessionId), 'Invalid session', {
+		status: 400,
+	})
+
 	const response = await fetchStripe(
-		`https://api.stripe.com/v1/checkout/sessions/${sessionId}`,
+		`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
 		{ headers: {} },
 	)
 	if (!response.ok) {
-		console.error(await response.text())
+		await logStripeFailure(response)
 		throw new Error('Failed to retrieve session details')
 	}
 	const json = await response.json()
 
 	const result = SessionSchema.safeParse(json)
 	invariantResponse(result.success, () => result.error?.issues.join('\n') ?? '')
+	if (
+		result.data.client_reference_id != null &&
+		result.data.client_reference_id !== owner.userId
+	) {
+		throw new Response('Invalid session', { status: 403 })
+	}
+	const sessionPhone = result.data.customer_details?.phone
+	if (
+		sessionPhone != null &&
+		normalizePhoneNumber(sessionPhone) !==
+			normalizePhoneNumber(owner.phoneNumber)
+	) {
+		throw new Response('Invalid session', { status: 403 })
+	}
 
 	return result.data.customer
 }
@@ -71,7 +124,7 @@ export async function getCustomerProducts(customerId: string) {
 				{ headers: {} },
 			)
 			if (!response.ok) {
-				console.error(await response.text())
+				await logStripeFailure(response)
 				throw new Error('Failed to retrieve customer products')
 			}
 			const json = await response.json()
@@ -126,7 +179,7 @@ export async function createCustomerPortalSession(
 	)
 
 	if (!response.ok) {
-		console.error(await response.text())
+		await logStripeFailure(response)
 		throw new Error('Failed to create customer portal session')
 	}
 

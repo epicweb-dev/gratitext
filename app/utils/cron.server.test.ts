@@ -255,6 +255,64 @@ test('sends a text if one is due', async () => {
 	expect(unsentMessages).toHaveLength(0)
 })
 
+test('limits scheduled SMS attempts to 200 and logs deferred recipients', async () => {
+	const restoreKodyBuild = enableNodeSmsForTest()
+	const twilio = stubTwilioFetch()
+	const infoSpy = spyOn(console, 'info').mockImplementation(() => {})
+
+	try {
+		await createSourceNumber()
+		const scheduleCron = '*/1 * * * *'
+		const schedule = getScheduleWindow(scheduleCron, 'America/Denver')
+		const messageTime = new Date(schedule.prevScheduledAt.getTime() - 60_000)
+		const recipientIds: string[] = []
+
+		for (let userIndex = 0; userIndex < 21; userIndex++) {
+			const userId = await createSubscribedUser()
+			const recipientCount = userIndex < 20 ? 10 : 1
+			for (let recipientIndex = 0; recipientIndex < recipientCount; recipientIndex++) {
+				const { recipientId } = await createRecipientWithMessage({
+					userId,
+					verified: true,
+					scheduleCron,
+					prevScheduledAt: schedule.prevScheduledAt,
+					nextScheduledAt: schedule.nextScheduledAt,
+					messageCreatedAt: messageTime,
+					messageUpdatedAt: messageTime,
+				})
+				recipientIds.push(recipientId)
+			}
+		}
+
+		await sendNextTexts()
+
+		expect(twilio.postCount).toBe(200)
+		expect(
+			await db
+				.selectFrom('SendClaim')
+				.select('key')
+				.where('recipientId', 'in', recipientIds)
+				.execute(),
+		).toHaveLength(200)
+		expect(
+			await db
+				.selectFrom('Message')
+				.select('id')
+				.where('recipientId', 'in', recipientIds)
+				.where('sentAt', 'is', null)
+				.execute(),
+		).toHaveLength(1)
+		expect(infoSpy).toHaveBeenCalledWith(
+			'Deferred recipients after per-run SMS send limit',
+			{ limit: 200, count: 1 },
+		)
+	} finally {
+		twilio.fetchSpy.mockRestore()
+		infoSpy.mockRestore()
+		restoreKodyBuild()
+	}
+})
+
 test('does not fetch or update state for a Kody SMS dry run', async () => {
 	const userId = await createSubscribedUser()
 	const schedule = getScheduleWindow('*/1 * * * *', 'America/Denver')
