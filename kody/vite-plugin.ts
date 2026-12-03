@@ -10,6 +10,9 @@ export function kodyStubs(): Plugin {
 		enforce: 'pre',
 		async resolveId(source, importer, options) {
 			if (!importer || importer.startsWith(stubDir)) return null
+			if (source === '@sentry/react-router' && this.environment.name === 'ssr') {
+				return path.join(stubDir, 'sentry.ts')
+			}
 			const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
 			if (!resolved) return null
 			const file = resolved.id.split('?')[0]!
@@ -18,3 +21,4 @@ export function kodyStubs(): Plugin {
 		},
 	}
 }
+

@@ -19,3 +19,5 @@ globalThis.process ??= { env: {} } as any
 for (const [key, value] of Object.entries(placeholders)) {
 	process.env[key] ??= value
 }
+
+export const envInstalled = true

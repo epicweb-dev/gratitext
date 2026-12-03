@@ -10,6 +10,13 @@ const KODY_BUILD = Boolean(process.env.KODY_BUILD)
 
 export default defineConfig(async (config) => ({
 	base: KODY_BUILD ? '/_assets/' : undefined,
+	// Vite's webworker SSR target inlines process.env as {}; read it at run time.
+	define:
+		KODY_BUILD && config.isSsrBuild
+			? { 'process.env': 'globalThis.process.env' }
+			: process.env.KODY_DEBUG
+				? { 'process.env.NODE_ENV': '"development"' }
+				: undefined,
 	ssr: KODY_BUILD
 		? {
 				target: 'webworker',
@@ -18,7 +25,10 @@ export default defineConfig(async (config) => ({
 			}
 		: undefined,
 	build: {
+		commonjsOptions: KODY_BUILD ? { esmExternals: true } : undefined,
 		cssMinify: MODE === 'production',
+		minify: KODY_BUILD && !process.env.KODY_DEBUG ? true : undefined,
+		manifest: KODY_BUILD ? true : undefined,
 
 		rollupOptions: {
 			input: config.isSsrBuild && !KODY_BUILD ? './server/app.ts' : undefined,
@@ -31,7 +41,7 @@ export default defineConfig(async (config) => ({
 			}
 		},
 
-		sourcemap: true,
+		sourcemap: !KODY_BUILD,
 	},
 	server: {
 		watch: {

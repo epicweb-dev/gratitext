@@ -6,6 +6,7 @@ import { Icon } from '#app/components/ui/icon.tsx'
 import { inputClassName } from '#app/components/ui/input.tsx'
 import { cn } from '#app/utils/misc.tsx'
 import { useOptionalUser } from '#app/utils/user.js'
+import { publicUrl } from '#app/utils/public-url.ts'
 
 export const meta: MetaFunction = () => [
 	{ title: 'GratiText | Thoughtful Connections Made Simple' },
@@ -76,21 +77,21 @@ const TRAIL_VIEWBOX = { x: -120, y: 100, width: 1336, height: 800 }
 
 const smileys = [
 	{
-		src: '/images/smiley-pink.png',
+		src: publicUrl('/images/smiley-pink.png'),
 		className:
 			'-top-8 left-[20%] w-14 md:-top-[6.25rem] md:left-[12.5%] md:w-[5.25rem]',
 	},
 	{
-		src: '/images/smiley-lilac.png',
+		src: publicUrl('/images/smiley-lilac.png'),
 		className:
 			'-top-12 right-[32%] w-11 md:-top-[7.5rem] md:right-[15.5%] md:w-20',
 	},
 	{
-		src: '/images/smiley-blue.png',
+		src: publicUrl('/images/smiley-blue.png'),
 		className: 'top-7 -left-3 w-14 md:top-[7.5rem] md:-left-5 md:w-20',
 	},
 	{
-		src: '/images/smiley-orange.png',
+		src: publicUrl('/images/smiley-orange.png'),
 		className: '-top-2 right-0 w-14 md:top-16 md:-right-8 md:w-[5.25rem]',
 	},
 ]
@@ -135,7 +136,7 @@ export default function Index() {
 					</div>
 					<div className="order-1 flex justify-center md:order-2 md:justify-end">
 						<img
-							src="/images/hero-illustration.webp"
+							src={publicUrl('/images/hero-illustration.webp')}
 							alt="Smiling woman holding a bouquet while reading a text, surrounded by stars, a tulip and a heart"
 							width={1254}
 							height={1234}
@@ -220,7 +221,7 @@ export default function Index() {
 							strokeLinecap="round"
 						/>
 						<image
-							href="/images/paper-plane.png"
+							href={publicUrl('/images/paper-plane.png')}
 							x={PLANE.x}
 							y={PLANE.y}
 							width={PLANE.width}
@@ -363,22 +364,22 @@ export default function Index() {
 					<div className="bg-cta text-cta-foreground relative isolate flex flex-col justify-center overflow-hidden px-6 pt-24 pb-40 md:min-h-[25.625rem] md:rounded-[2rem] md:px-12 md:py-20">
 						{/* The sun and heart are cropped by the banner edge in the design. */}
 						<img
-							src="/images/cta-sun.png"
+							src={publicUrl('/images/cta-sun.png')}
 							alt=""
 							className="pointer-events-none absolute top-0 -left-6 w-[9.5rem] md:left-[4.8%] md:w-[11rem]"
 						/>
 						<img
-							src="/images/cta-leaves.png"
+							src={publicUrl('/images/cta-leaves.png')}
 							alt=""
 							className="pointer-events-none absolute -right-4 bottom-10 w-[14rem] md:right-0 md:bottom-[8%] md:w-[16.625rem]"
 						/>
 						<img
-							src="/images/cta-flower.png"
+							src={publicUrl('/images/cta-flower.png')}
 							alt=""
 							className="pointer-events-none absolute -right-5 bottom-16 w-[11rem] md:top-[4.3%] md:right-[1.4%] md:bottom-auto md:w-[12.25rem]"
 						/>
 						<img
-							src="/images/cta-heart.png"
+							src={publicUrl('/images/cta-heart.png')}
 							alt=""
 							className="pointer-events-none absolute bottom-0 -left-6 w-[8rem] md:left-[2.9%] md:w-[11rem]"
 						/>

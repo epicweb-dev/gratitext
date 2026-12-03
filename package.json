@@ -35,7 +35,7 @@
     "backfill:recipient-schedules": "bun ./scripts/backfill-recipient-schedules.ts",
     "validate": "run-p test lint typecheck test:e2e:run",
     "build:kody": "run-s build:icons build:kody:app",
-    "build:kody:app": "KODY_BUILD=true react-router build"
+    "build:kody:app": "KODY_BUILD=true react-router build && bun ./kody/postbuild.ts"
   },
   "prettier": "@epic-web/config/prettier",
   "eslintIgnore": [

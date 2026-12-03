@@ -30,24 +30,25 @@ import { useNonce } from './utils/nonce-provider.ts'
 import { getTheme, type Theme } from './utils/theme.server.ts'
 import { makeTimings, time } from './utils/timing.server.ts'
 import { getToast } from './utils/toast.server.ts'
+import { publicUrl } from '#app/utils/public-url.ts'
 
 export const links: LinksFunction = () => {
 	return [
 		// Preload svg sprite as a resource to avoid render blocking
 		{ rel: 'preload', href: iconsHref, as: 'image' },
-		{ rel: 'mask-icon', href: '/favicons/mask-icon.svg' },
+		{ rel: 'mask-icon', href: publicUrl('/favicons/mask-icon.svg') },
 		{
 			rel: 'alternate icon',
 			type: 'image/png',
-			href: '/favicons/favicon-32x32.png',
+			href: publicUrl('/favicons/favicon-32x32.png'),
 		},
-		{ rel: 'apple-touch-icon', href: '/favicons/apple-touch-icon.png' },
+		{ rel: 'apple-touch-icon', href: publicUrl('/favicons/apple-touch-icon.png') },
 		{
 			rel: 'manifest',
-			href: '/site.webmanifest',
+			href: publicUrl('/site.webmanifest'),
 			crossOrigin: 'use-credentials',
 		} as const, // necessary to make typescript happy
-		{ rel: 'icon', type: 'image/svg+xml', href: '/favicons/favicon.svg' },
+		{ rel: 'icon', type: 'image/svg+xml', href: publicUrl('/favicons/favicon.svg') },
 		{ rel: 'stylesheet', href: tailwindStyleSheetUrl },
 	].filter(Boolean)
 }
