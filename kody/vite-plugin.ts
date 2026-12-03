@@ -17,7 +17,7 @@ export function kodyStubs(): Plugin {
 		enforce: 'pre',
 		async resolveId(source, importer, options) {
 			if (!importer || importer.startsWith(stubDir)) return null
-			if (source === '@sentry/react-router') {
+			if (source.startsWith('@sentry/')) {
 				return path.join(
 					stubDir,
 					this.environment.name === 'ssr' ? 'sentry.ts' : 'sentry.client.ts',
