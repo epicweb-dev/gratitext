@@ -1,6 +1,6 @@
 import { invariant } from '@epic-web/invariant'
 import { faker } from '@faker-js/faker'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { deleteText, waitForText } from '#tests/mocks/utils.ts'
 import {
 	test as base,
@@ -50,7 +50,10 @@ const test = base.extend<{
 			}
 			return onboardingData
 		})
-		await prisma.user.deleteMany({ where: { username: userData.username } })
+		await db
+			.deleteFrom('User')
+			.where('username', '=', userData.username)
+			.execute()
 		// Clean up text fixtures after test
 		await deleteText(phoneNumber)
 		await deleteText(formatPhoneNumber(phoneNumber))
@@ -88,9 +91,10 @@ test('onboarding with link', async ({ page, getOnboardingData }) => {
 	await expect(page).toHaveURL(/\/verify/, { timeout: 15_000 })
 	await expect(page.getByText(/check your texts/i)).toBeVisible()
 
-	const sourceNumber = await prisma.sourceNumber.findFirstOrThrow({
-		select: { phoneNumber: true },
-	})
+	const sourceNumber = await db
+		.selectFrom('SourceNumber')
+		.select('phoneNumber')
+		.executeTakeFirstOrThrow()
 	const targetPhoneNumber = formatPhoneNumber(onboardingData.phoneNumber)
 	const textMessage = await waitForText(targetPhoneNumber, {
 		errorMessage: 'Onboarding text message not found',
@@ -165,9 +169,10 @@ test('onboarding with a short code', async ({ page, getOnboardingData }) => {
 	await expect(page).toHaveURL(/\/verify/, { timeout: 15_000 })
 	await expect(page.getByText(/Check your texts/i)).toBeVisible()
 
-	const sourceNumber = await prisma.sourceNumber.findFirstOrThrow({
-		select: { phoneNumber: true },
-	})
+	const sourceNumber = await db
+		.selectFrom('SourceNumber')
+		.select('phoneNumber')
+		.executeTakeFirstOrThrow()
 	const targetPhoneNumber = formatPhoneNumber(onboardingData.phoneNumber)
 	const textMessage = await waitForText(targetPhoneNumber, {
 		errorMessage: 'Onboarding code text not found',
@@ -234,9 +239,10 @@ test('reset password with a link', async ({ page, insertNewUser }) => {
 	await expect(page).toHaveURL(/\/verify/, { timeout: 15_000 })
 	await expect(page.getByText(/check your texts/i)).toBeVisible()
 
-	const sourceNumber = await prisma.sourceNumber.findFirstOrThrow({
-		select: { phoneNumber: true },
-	})
+	const sourceNumber = await db
+		.selectFrom('SourceNumber')
+		.select('phoneNumber')
+		.executeTakeFirstOrThrow()
 	const textMessage = await waitForText(user.phoneNumber, {
 		errorMessage: 'Password reset text not found',
 	})
@@ -313,9 +319,10 @@ test('reset password with a short code', async ({ page, insertNewUser }) => {
 	await expect(page).toHaveURL(/\/verify/, { timeout: 15_000 })
 	await expect(page.getByText(/Check your texts/i)).toBeVisible()
 
-	const sourceNumber = await prisma.sourceNumber.findFirstOrThrow({
-		select: { phoneNumber: true },
-	})
+	const sourceNumber = await db
+		.selectFrom('SourceNumber')
+		.select('phoneNumber')
+		.executeTakeFirstOrThrow()
 	const textMessage = await waitForText(user.phoneNumber, {
 		errorMessage: 'Password reset code text not found',
 	})

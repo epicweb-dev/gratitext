@@ -1,12 +1,14 @@
 import { test as base } from '@playwright/test'
 import * as setCookieParser from 'set-cookie-parser'
+import { createId } from '@paralleldrive/cuid2'
+import type { Compilable, Selectable } from 'kysely'
 import {
 	getPasswordHash,
 	getSessionExpirationDate,
 	sessionKey,
 } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
-import { type User as UserModel } from '#app/utils/prisma-generated.server/client.ts'
+import { batch, db } from '#app/utils/db.server.ts'
+import type { DB } from '#app/utils/storage/schema.ts'
 import { authSessionStorage } from '#app/utils/session.server.ts'
 import { createUser } from './db-utils.ts'
 import { deleteText } from './mocks/utils.ts'
@@ -16,18 +18,16 @@ export { waitFor } from './mocks/utils.ts'
 
 type GetOrInsertUserOptions = {
 	id?: string
-	username?: UserModel['username']
+	username?: string
 	password?: string
-	phoneNumber?: UserModel['phoneNumber']
+	phoneNumber?: string
 	stripeId?: string
 }
 
-type User = {
-	id: string
-	phoneNumber: string
-	username: string
-	name: string | null
-}
+type User = Pick<
+	Selectable<DB['User']>,
+	'id' | 'phoneNumber' | 'username' | 'name'
+>
 
 /**
  * Retry a database operation with exponential backoff
@@ -58,34 +58,53 @@ async function getOrInsertUser({
 	phoneNumber,
 	stripeId,
 }: GetOrInsertUserOptions = {}): Promise<User> {
-	const select = { id: true, phoneNumber: true, username: true, name: true }
 	if (id) {
 		return await retryDbOperation(() =>
-			prisma.user.findUniqueOrThrow({
-				select,
-				where: { id: id },
-			}),
+			db
+				.selectFrom('User')
+				.select(['id', 'phoneNumber', 'username', 'name'])
+				.where('id', '=', id)
+				.executeTakeFirstOrThrow(),
 		)
 	} else {
 		const userData = createUser()
+		const userId = createId()
 		const finalUsername = username ?? userData.username
 		const finalPassword = password ?? userData.username
 		const finalPhoneNumber = phoneNumber ?? userData.phoneNumber
-		// Hash password before db operation to avoid await in non-async context
 		const passwordHash = await getPasswordHash(finalPassword)
-		return await retryDbOperation(() =>
-			prisma.user.create({
-				select,
-				data: {
-					...userData,
-					phoneNumber: finalPhoneNumber,
-					username: finalUsername,
-					stripeId,
-					roles: { connect: { name: 'user' } },
-					password: { create: { hash: passwordHash } },
-				},
+		const now = new Date()
+		const role = await db
+			.selectFrom('Role')
+			.select('id')
+			.where('name', '=', 'user')
+			.executeTakeFirst()
+		const inserts: Compilable<unknown>[] = [
+			db.insertInto('User').values({
+				id: userId,
+				...userData,
+				phoneNumber: finalPhoneNumber,
+				username: finalUsername,
+				stripeId: stripeId ?? null,
+				createdAt: now,
+				updatedAt: now,
 			}),
-		)
+			db.insertInto('Password').values({ userId, hash: passwordHash }),
+		]
+		if (role) {
+			inserts.push(
+				db.insertInto('_RoleToUser').values({ A: role.id, B: userId }),
+			)
+		}
+		return await retryDbOperation(async () => {
+			await batch(inserts)
+			return {
+				id: userId,
+				phoneNumber: finalPhoneNumber,
+				username: finalUsername,
+				name: userData.name,
+			}
+		})
 	}
 }
 
@@ -105,7 +124,13 @@ export const test = base.extend<{
 			await deleteText(user.phoneNumber)
 			return user
 		})
-		await prisma.user.delete({ where: { id: userId } }).catch(() => {})
+		if (userId) {
+			await db
+				.deleteFrom('User')
+				.where('id', '=', userId)
+				.execute()
+				.catch(() => {})
+		}
 		// Clean up fixtures after test
 		if (userPhoneNumber) {
 			await deleteText(userPhoneNumber)
@@ -122,18 +147,23 @@ export const test = base.extend<{
 			// Clean up any stale fixtures for this phone number
 			await deleteText(user.phoneNumber)
 
-			const session = await retryDbOperation(() =>
-				prisma.session.create({
-					data: {
+			const sessionId = createId()
+			const now = new Date()
+			await retryDbOperation(() =>
+				db
+					.insertInto('Session')
+					.values({
+						id: sessionId,
 						expirationDate: getSessionExpirationDate({ isRenewal: false }),
+						createdAt: now,
+						updatedAt: now,
 						userId: user.id,
-					},
-					select: { id: true },
-				}),
+					})
+					.execute(),
 			)
 
 			const authSession = await authSessionStorage.getSession()
-			authSession.set(sessionKey, session.id)
+			authSession.set(sessionKey, sessionId)
 			const cookieConfig = setCookieParser.parseString(
 				await authSessionStorage.commitSession(authSession),
 			) as any
@@ -142,7 +172,7 @@ export const test = base.extend<{
 				.addCookies([{ ...cookieConfig, domain: 'localhost' }])
 			return user
 		})
-		await prisma.user.deleteMany({ where: { id: userId } })
+		if (userId) await db.deleteFrom('User').where('id', '=', userId).execute()
 		// Clean up fixtures after test
 		if (userPhoneNumber) {
 			await deleteText(userPhoneNumber)

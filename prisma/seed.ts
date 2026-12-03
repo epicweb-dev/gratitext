@@ -1,254 +1,217 @@
 import { faker } from '@faker-js/faker'
-import { prisma } from '#app/utils/db.server.ts'
+import { createId } from '@paralleldrive/cuid2'
+import type { Compilable } from 'kysely'
+import { batch, db } from '#app/utils/db.server.ts'
+import { sqliteStorage } from '#app/utils/storage/sqlite.server.ts'
 import {
-	cleanupDb,
 	createMessage,
 	createPassword,
 	createRecipient,
 	createUser,
-} from '#tests/db-utils.ts'
+	cleanupDb,
+	seedAccessControl,
+} from '../scripts/db-utils.ts'
 
 async function seed() {
 	console.log('🌱 Seeding...')
-	console.time(`🌱 Database has been seeded`)
+	console.time('🌱 Database has been seeded')
 
-	console.time('🧹 Cleaned up the database...')
-	await cleanupDb(prisma)
-	console.timeEnd('🧹 Cleaned up the database...')
+	await cleanupDb()
+	await seedAccessControl()
 
-	console.time('📱 Creating Source Number')
-	await prisma.sourceNumber.create({
-		data: { phoneNumber: '555-555-5555' },
-		select: { id: true },
-	})
-	console.timeEnd('📱 Creating Source Number')
+	const now = new Date()
+	await db
+		.insertInto('SourceNumber')
+		.values({
+			id: createId(),
+			phoneNumber: '555-555-5555',
+			createdAt: now,
+			updatedAt: now,
+		})
+		.execute()
 
-	console.time('🔑 Created permissions...')
-	const entities = ['user', 'recipient', 'message']
-	const actions = ['create', 'read', 'update', 'delete']
-	const accesses = ['own', 'any'] as const
+	const userRole = await db
+		.selectFrom('Role')
+		.select('id')
+		.where('name', '=', 'user')
+		.executeTakeFirstOrThrow()
+	const adminRole = await db
+		.selectFrom('Role')
+		.select('id')
+		.where('name', '=', 'admin')
+		.executeTakeFirstOrThrow()
 
-	let permissionsToCreate = []
-	for (const entity of entities) {
-		for (const action of actions) {
-			for (const access of accesses) {
-				permissionsToCreate.push({ entity, action, access })
-			}
-		}
-	}
-	await prisma.permission.createMany({ data: permissionsToCreate })
-	console.timeEnd('🔑 Created permissions...')
-
-	console.time('👑 Created roles...')
-	await prisma.role.create({
-		data: {
-			name: 'admin',
-			permissions: {
-				connect: await prisma.permission.findMany({
-					select: { id: true },
-					where: { access: 'any' },
-				}),
-			},
-		},
-	})
-	await prisma.role.create({
-		data: {
-			name: 'user',
-			permissions: {
-				connect: await prisma.permission.findMany({
-					select: { id: true },
-					where: { access: 'own' },
-				}),
-			},
-		},
-	})
-	console.timeEnd('👑 Created roles...')
-
-	const totalUsers = 5
-	console.time(`👤 Created ${totalUsers} users...`)
-
-	for (let index = 0; index < totalUsers; index++) {
+	const randomUserCount = process.env.MINIMAL_SEED === 'true' ? 0 : 5
+	for (let index = 0; index < randomUserCount; index++) {
 		const userData = createUser()
-		await prisma.user
-			.create({
-				select: { id: true },
-				data: {
-					...userData,
-					password: { create: createPassword(userData.username) },
-					roles: { connect: { name: 'user' } },
-					// TODO: Add recipients etc.
-					recipients: {
-						create: Array.from(
-							{ length: faker.number.int({ min: 1, max: 3 }) },
-							() => ({
-								...createRecipient(),
-								messages: {
-									create: Array.from(
-										{ length: faker.number.int({ min: 1, max: 3 }) },
-										() => ({ ...createMessage() }),
-									),
-								},
-							}),
-						),
-					},
-				},
-			})
-			.catch((e) => {
-				console.error('Error creating a user:', e)
-				return null
-			})
+		const userId = createId()
+		const userNow = new Date()
+		const recipientRows = Array.from(
+			{ length: faker.number.int({ min: 1, max: 3 }) },
+			() => makeRecipient(userId),
+		)
+		const messageRows = recipientRows.flatMap((recipient) =>
+			Array.from({ length: faker.number.int({ min: 1, max: 3 }) }, () =>
+				makeMessage(recipient.id),
+			),
+		)
+		await batch([
+			db.insertInto('User').values({
+				id: userId,
+				...userData,
+				stripeId: null,
+				createdAt: userNow,
+				updatedAt: userNow,
+			}),
+			db.insertInto('Password').values({
+				userId,
+				hash: createPassword(userData.username).hash,
+			}),
+			db.insertInto('_RoleToUser').values({ A: userRole.id, B: userId }),
+			db.insertInto('Recipient').values(recipientRows),
+			db.insertInto('Message').values(messageRows),
+		])
 	}
-	console.timeEnd(`👤 Created ${totalUsers} users...`)
 
-	console.time(`🐨 Created admin user "kody"`)
+	const adminId = createId()
+	const adminNow = new Date()
+	const hannah = makeRecipient(adminId, {
+		name: 'Hannah',
+		phoneNumber: '555-555-5465',
+		verified: true,
+		scheduleCron: '00 00 15 * * 1-5',
+		timeZone: 'America/Denver',
+	})
+	const marty = makeRecipient(adminId, {
+		name: 'Marty',
+		phoneNumber: '+17035551212',
+		verified: true,
+		scheduleCron: '00 00 08 * * *',
+		timeZone: 'America/Denver',
+	})
+	const adminMessages = [
+		...[
+			['Hey Hannah, I think you are great', '2024-05-30'],
+			['You are amazing and I am so grateful for you', '2023-08-10'],
+			['You look stunning today', '2023-07-15'],
+			['Thank you for being such a wonderful friend', '2023-06-20'],
+			['I am so lucky to have you in my life', '2023-05-10'],
+			['You are a true inspiration', '2023-04-01'],
+			['I am so grateful for the joy you bring to my life', '2023-03-15'],
+			['You are a shining star', '2023-02-05'],
+			['You are a gift to me and to the world', '2023-01-10'],
+			['I am so grateful for your presence in my life', '2022-12-25'],
+		].map(([content, sentAt], index) =>
+			makeMessage(hannah.id, {
+				content: content!,
+				sentAt: new Date(sentAt!),
+				order: index + 1,
+			}),
+		),
+		...[
+			'I love you',
+			'You are amazing',
+			'I am so grateful for you',
+			'You are a true friend',
+		].map((content, index) =>
+			makeMessage(hannah.id, { content, order: index + 11 }),
+		),
+		...[
+			['Happy birthday!', '2023-03-16'],
+			['I hope you have a wonderful day', '2023-03-10'],
+			['I wish you all the best', '2023-03-04'],
+			['You are loved', '2023-02-20'],
+			['Thank you for being such a great friend', '2023-02-14'],
+			['I appreciate everything you do', '2023-02-07'],
+			['You are an amazing person', '2023-01-31'],
+		].map(([content, sentAt], index) =>
+			makeMessage(marty.id, {
+				content: content!,
+				sentAt: new Date(sentAt!),
+				order: index + 1,
+			}),
+		),
+		...['You are loved', 'You are amazing', 'You are a true friend'].map(
+			(content, index) => makeMessage(marty.id, { content, order: index + 8 }),
+		),
+	]
 
-	await prisma.user.create({
-		select: { id: true },
-		data: {
+	const adminMessageInserts: Compilable<unknown>[] = []
+	for (let index = 0; index < adminMessages.length; index += 12) {
+		adminMessageInserts.push(
+			db.insertInto('Message').values(adminMessages.slice(index, index + 12)),
+		)
+	}
+	await batch([
+		db.insertInto('User').values({
+			id: adminId,
 			username: 'kody',
 			name: 'Kody',
 			phoneNumber: '555-555-5639',
-			password: { create: createPassword('kodylovesyou') },
-			roles: { connect: [{ name: 'admin' }, { name: 'user' }] },
-			recipients: {
-				create: [
-					{
-						name: 'Hannah',
-						phoneNumber: '555-555-5465',
-						verified: true,
-						scheduleCron: '00 00 15 * * 1-5',
-						timeZone: 'America/Denver',
-						messages: {
-							create: [
-								// past messages
-								{
-									content: 'Hey Hannah, I think you are great',
-									order: 1,
-									sentAt: new Date('2024-05-30'),
-								},
-								{
-									content: 'You are amazing and I am so grateful for you',
-									order: 2,
-									sentAt: new Date('2023-08-10'),
-								},
-								{
-									content: 'You look stunning today',
-									order: 3,
-									sentAt: new Date('2023-07-15'),
-								},
-								{
-									content: 'Thank you for being such a wonderful friend',
-									order: 4,
-									sentAt: new Date('2023-06-20'),
-								},
-								{
-									content: 'I am so lucky to have you in my life',
-									order: 5,
-									sentAt: new Date('2023-05-10'),
-								},
-								{
-									content: 'You are a true inspiration',
-									order: 6,
-									sentAt: new Date('2023-04-01'),
-								},
-								{
-									content: 'I am so grateful for the joy you bring to my life',
-									order: 7,
-									sentAt: new Date('2023-03-15'),
-								},
-								{
-									content: 'You are a shining star',
-									order: 8,
-									sentAt: new Date('2023-02-05'),
-								},
-								{
-									content: 'You are a gift to me and to the world',
-									order: 9,
-									sentAt: new Date('2023-01-10'),
-								},
-								{
-									content: 'I am so grateful for your presence in my life',
-									order: 10,
-									sentAt: new Date('2022-12-25'),
-								},
+			stripeId: null,
+			createdAt: adminNow,
+			updatedAt: adminNow,
+		}),
+		db.insertInto('Password').values({
+			userId: adminId,
+			hash: createPassword('kodylovesyou').hash,
+		}),
+		db.insertInto('_RoleToUser').values([
+			{ A: adminRole.id, B: adminId },
+			{ A: userRole.id, B: adminId },
+		]),
+		db.insertInto('Recipient').values([hannah, marty]),
+		...adminMessageInserts,
+	])
 
-								// future messages
-								{ content: 'I love you', order: 11 },
-								{ content: 'You are amazing', order: 12 },
-								{ content: 'I am so grateful for you', order: 13 },
-								{ content: 'You are a true friend', order: 14 },
-							],
-						},
-					},
-					{
-						name: 'Marty',
-						phoneNumber: '+17035551212',
-						verified: true,
-						scheduleCron: '00 00 08 * * *',
-						timeZone: 'America/Denver',
-						messages: {
-							create: [
-								{
-									content: 'Happy birthday!',
-									order: 1,
-									sentAt: new Date('2023-03-16'),
-								},
-								{
-									content: 'I hope you have a wonderful day',
-									order: 2,
-									sentAt: new Date('2023-03-10'),
-								},
-								{
-									content: 'I wish you all the best',
-									order: 3,
-									sentAt: new Date('2023-03-04'),
-								},
-								{
-									content: 'You are loved',
-									order: 4,
-									sentAt: new Date('2023-02-20'),
-								},
-								{
-									content: 'Thank you for being such a great friend',
-									order: 5,
-									sentAt: new Date('2023-02-14'),
-								},
-								{
-									content: 'I appreciate everything you do',
-									order: 6,
-									sentAt: new Date('2023-02-07'),
-								},
-								{
-									content: 'You are an amazing person',
-									order: 7,
-									sentAt: new Date('2023-01-31'),
-								},
-								{ content: 'You are loved', order: 8 },
-								{ content: 'You are amazing', order: 9 },
-								{ content: 'You are a true friend', order: 10 },
-							],
-						},
-					},
-				],
-			},
-		},
-	})
-	console.timeEnd(`🐨 Created admin user "kody"`)
-
-	console.timeEnd(`🌱 Database has been seeded`)
+	console.timeEnd('🌱 Database has been seeded')
 }
 
-seed()
-	.catch((e) => {
-		console.error(e)
-		process.exit(1)
-	})
-	.finally(async () => {
-		await prisma.$disconnect()
-	})
+function makeRecipient(
+	userId: string,
+	overrides: Partial<ReturnType<typeof createRecipient>> = {},
+) {
+	const now = new Date()
+	return {
+		id: createId(),
+		...createRecipient(),
+		disabled: false,
+		lastRemindedAt: null,
+		lastSentAt: null,
+		...overrides,
+		userId,
+		createdAt: now,
+		updatedAt: now,
+	}
+}
 
-// we're ok to import from the test directory in this file
-/*
-eslint
-	no-restricted-imports: "off",
-*/
+function makeMessage(
+	recipientId: string,
+	overrides: Partial<ReturnType<typeof createMessage>> & {
+		content?: string
+		sentAt?: Date | null
+		order?: number
+	} = {},
+) {
+	const now = new Date()
+	const message = createMessage()
+	return {
+		id: createId(),
+		...message,
+		sentAt: message.sentAt ?? null,
+		twilioId: message.twilioId ?? null,
+		...overrides,
+		recipientId,
+		createdAt: now,
+		updatedAt: now,
+	}
+}
+
+try {
+	await seed()
+} catch (error) {
+	console.error(error)
+	process.exitCode = 1
+} finally {
+	sqliteStorage.close()
+}

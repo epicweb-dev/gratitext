@@ -1,12 +1,16 @@
 import { Kysely, type Compilable } from 'kysely'
-import { parseRow, toSqlValue, SqlStorageDialect } from './storage/kysely-dialect.ts'
+import {
+	parseRow,
+	toSqlValue,
+	SqlStorageDialect,
+} from './storage/kysely-dialect.ts'
 import type { DB } from './storage/schema.ts'
-import { sqliteStorage } from './storage/sqlite.server.ts'
-import type { SqlBatchEntry, SqlResult, SqlStorage } from './storage/types.ts'
+import { storage } from './storage/sqlite.server.ts'
+import type { SqlBatchEntry, SqlResult } from './storage/types.ts'
+
+export { storage }
 
 const maxBatchEntries = 50
-
-export const storage: SqlStorage = sqliteStorage
 
 export async function batch(
 	queries: readonly Compilable<unknown>[],
@@ -32,7 +36,10 @@ export async function batch(
 			: Array.from(
 					{ length: Math.ceil(entries.length / maxBatchEntries) },
 					(_, index) =>
-						entries.slice(index * maxBatchEntries, (index + 1) * maxBatchEntries),
+						entries.slice(
+							index * maxBatchEntries,
+							(index + 1) * maxBatchEntries,
+						),
 				)
 	const results: SqlResult[] = []
 	for (const chunk of chunks) {

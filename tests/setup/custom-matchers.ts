@@ -1,7 +1,7 @@
 import { expect } from 'bun:test'
 import * as setCookieParser from 'set-cookie-parser'
 import { sessionKey } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { authSessionStorage } from '#app/utils/session.server.ts'
 import {
 	type ToastInput,
@@ -119,10 +119,12 @@ expect.extend({
 			}
 		}
 
-		const session = await prisma.session.findUnique({
-			select: { id: true },
-			where: { userId, id: sessionValue },
-		})
+		const session = await db
+			.selectFrom('Session')
+			.select('id')
+			.where('userId', '=', userId)
+			.where('id', '=', sessionValue)
+			.executeTakeFirst()
 
 		return {
 			pass: Boolean(session),

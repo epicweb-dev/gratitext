@@ -1,37 +1,20 @@
 import path from 'node:path'
-import { execaCommand } from 'execa'
+import { testWorkerId } from './test-worker-id.ts'
 import fsExtra from 'fs-extra'
 import 'dotenv/config'
 import '#app/utils/env.server.ts'
+import { migrateStorage } from '#app/utils/storage/migrate.server.ts'
+import { SqliteStorage } from '#app/utils/storage/sqlite.server.ts'
+import { loadMigrations } from '#app/utils/storage/load-migrations.server.ts'
 
 export const BASE_DATABASE_PATH = path.join(
 	process.cwd(),
-	`./tests/prisma/base.db`,
+	`./tests/prisma/base.${testWorkerId}.db`,
 )
 
 export async function setup() {
-	const databaseExists = await fsExtra.pathExists(BASE_DATABASE_PATH)
-
-	if (databaseExists) {
-		const databaseLastModifiedAt = (await fsExtra.stat(BASE_DATABASE_PATH))
-			.mtime
-		const prismaSchemaLastModifiedAt = (
-			await fsExtra.stat('./prisma/schema.prisma')
-		).mtime
-
-		if (prismaSchemaLastModifiedAt < databaseLastModifiedAt) {
-			return
-		}
-	}
-
 	await fsExtra.remove(BASE_DATABASE_PATH)
-	await execaCommand('bunx prisma migrate deploy', {
-		stdio: 'inherit',
-		env: {
-			...process.env,
-			DATABASE_URL: `file:${BASE_DATABASE_PATH}`,
-			// Required consent for Prisma in automated/CI environments
-			PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION: 'yes',
-		},
-	})
+	const storage = new SqliteStorage(BASE_DATABASE_PATH)
+	await migrateStorage(storage, await loadMigrations())
+	storage.close()
 }

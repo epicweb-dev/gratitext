@@ -32,18 +32,23 @@ export async function loader({ request }: LoaderFunctionArgs) {
 				.offset(offset)
 				.execute(),
 		),
-		db
-			.selectFrom('Role')
-			.innerJoin('_RoleToUser', '_RoleToUser.A', 'Role.id')
-			.select([
-				'Role.id',
-				'Role.name',
-				'Role.description',
-				'Role.createdAt',
-				'Role.updatedAt',
-			])
-			.where('_RoleToUser.B', '=', userId)
-			.execute(),
+		getAllPages((limit, offset) =>
+			db
+				.selectFrom('Role')
+				.innerJoin('_RoleToUser', '_RoleToUser.A', 'Role.id')
+				.select([
+					'Role.id',
+					'Role.name',
+					'Role.description',
+					'Role.createdAt',
+					'Role.updatedAt',
+				])
+				.where('_RoleToUser.B', '=', userId)
+				.orderBy('Role.id')
+				.limit(limit)
+				.offset(offset)
+				.execute(),
+		),
 	])
 
 	return json({ user: { ...user, recipients, sessions, roles } })

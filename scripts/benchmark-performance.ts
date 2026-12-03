@@ -1,12 +1,11 @@
 import 'dotenv/config'
 import { performance } from 'node:perf_hooks'
 import { parseArgs } from 'node:util'
+import { sql } from 'kysely'
 import { CronParseError, getScheduleWindow } from '#app/utils/cron.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
-import {
-	getrecipientsforcron,
-	getunsentmessagecounts,
-} from '#app/utils/prisma-generated.server/sql.ts'
+import { db } from '#app/utils/db.server.ts'
+import { sqliteStorage } from '#app/utils/storage/sqlite.server.ts'
+import { getRecipientsForCron } from '#app/utils/cron-query.server.ts'
 import { NEXT_SCHEDULE_SENTINEL_DATE } from '#app/utils/schedule-constants.server.ts'
 
 const MESSAGES_PER_PAGE = 100
@@ -95,12 +94,23 @@ function parseOptions() {
 }
 
 async function getCounts() {
-	const [users, recipients, messages] = await prisma.$transaction([
-		prisma.user.count(),
-		prisma.recipient.count(),
-		prisma.message.count(),
-	])
-	return { users, recipients, messages }
+	const users = await db
+		.selectFrom('User')
+		.select((eb) => eb.fn.countAll<number>().as('count'))
+		.executeTakeFirstOrThrow()
+	const recipients = await db
+		.selectFrom('Recipient')
+		.select((eb) => eb.fn.countAll<number>().as('count'))
+		.executeTakeFirstOrThrow()
+	const messages = await db
+		.selectFrom('Message')
+		.select((eb) => eb.fn.countAll<number>().as('count'))
+		.executeTakeFirstOrThrow()
+	return {
+		users: Number(users.count),
+		recipients: Number(recipients.count),
+		messages: Number(messages.count),
+	}
 }
 
 async function benchmarkRecipientsList(
@@ -114,31 +124,33 @@ async function benchmarkRecipientsList(
 	for (let i = 0; i < iterations; i++) {
 		const now = new Date()
 		const queryStart = performance.now()
-		const recipients = await prisma.recipient.findMany({
-			select: {
-				id: true,
-				name: true,
-				phoneNumber: true,
-				scheduleCron: true,
-				timeZone: true,
-				disabled: true,
-				prevScheduledAt: true,
-				nextScheduledAt: true,
-			},
-			orderBy: { id: 'asc' },
-			take: RECIPIENTS_PAGE_SIZE,
-		})
+		const recipients = await db
+			.selectFrom('Recipient')
+			.select([
+				'id',
+				'name',
+				'phoneNumber',
+				'scheduleCron',
+				'timeZone',
+				'disabled',
+				'prevScheduledAt',
+				'nextScheduledAt',
+			])
+			.orderBy('id')
+			.limit(RECIPIENTS_PAGE_SIZE)
+			.execute()
 		const recipientIds = recipients.map((recipient) => recipient.id)
 		const messageCounts = recipientIds.length
-			? await prisma.$queryRawTyped(
-					getunsentmessagecounts(JSON.stringify(recipientIds)),
-				)
+			? await db
+					.selectFrom('Message')
+					.select(['recipientId', sql<number>`count(*)`.as('unsentCount')])
+					.where('sentAt', 'is', null)
+					.where('recipientId', 'in', recipientIds)
+					.groupBy('recipientId')
+					.execute()
 			: []
 		const messageCountByRecipientId = new Map(
-			messageCounts.map((row) => [
-				row.recipientId,
-				Number(row.unsentCount ?? 0),
-			]),
+			messageCounts.map((row) => [row.recipientId, Number(row.unsentCount)]),
 		)
 		const recipientsWithCounts = recipients.map((recipient) => ({
 			...recipient,
@@ -221,18 +233,23 @@ async function benchmarkRecipientsList(
 async function findTargetRecipient(recipientId?: string | null) {
 	if (recipientId) return recipientId
 
-	const rows = await prisma.$queryRaw<
-		Array<{ recipientId: string; total: number }>
-	>`SELECT recipientId, COUNT(*) as total FROM Message GROUP BY recipientId ORDER BY total DESC LIMIT 1;`
+	const row = await db
+		.selectFrom('Message')
+		.select(['recipientId', (eb) => eb.fn.countAll<number>().as('total')])
+		.groupBy('recipientId')
+		.orderBy('total', 'desc')
+		.executeTakeFirst()
 
-	return rows[0]?.recipientId ?? null
+	return row?.recipientId ?? null
 }
 
 async function findSearchTerm(recipientId: string) {
-	const message = await prisma.message.findFirst({
-		where: { recipientId, sentAt: { not: null } },
-		select: { content: true },
-	})
+	const message = await db
+		.selectFrom('Message')
+		.select('content')
+		.where('recipientId', '=', recipientId)
+		.where('sentAt', 'is not', null)
+		.executeTakeFirst()
 
 	if (!message?.content) return null
 	const words = message.content.split(/\s+/).filter(Boolean)
@@ -251,29 +268,38 @@ async function benchmarkPastMessages(
 
 	for (let i = 0; i < iterations; i++) {
 		const queryStart = performance.now()
-		const messageWhere = {
-			recipientId,
-			sentAt: { not: null },
-			...(searchTerm ? { content: { contains: searchTerm } } : {}),
+		let countQuery = db
+			.selectFrom('Message')
+			.select((eb) => eb.fn.countAll<number>().as('count'))
+			.where('recipientId', '=', recipientId)
+			.where('sentAt', 'is not', null)
+		if (searchTerm) {
+			countQuery = countQuery.where(
+				sql<boolean>`instr("content", ${searchTerm}) > 0`,
+			)
 		}
-		const total = await prisma.message.count({
-			where: messageWhere,
-		})
+		const count = await countQuery.executeTakeFirstOrThrow()
 		const countMs = performance.now() - queryStart
 
 		const pageStart = performance.now()
-		const messages = await prisma.message.findMany({
-			where: messageWhere,
-			select: { id: true, content: true, sentAt: true },
-			orderBy: { sentAt: 'desc' },
-			skip: 0,
-			take: MESSAGES_PER_PAGE,
-		})
+		let messageQuery = db
+			.selectFrom('Message')
+			.select(['id', 'content', 'sentAt'])
+			.where('recipientId', '=', recipientId)
+			.where('sentAt', 'is not', null)
+			.orderBy('sentAt', 'desc')
+			.limit(MESSAGES_PER_PAGE)
+		if (searchTerm) {
+			messageQuery = messageQuery.where(
+				sql<boolean>`instr("content", ${searchTerm}) > 0`,
+			)
+		}
+		const messages = await messageQuery.execute()
 		const pageMs = performance.now() - pageStart
 
 		querySamples.push(countMs)
 		computeSamples.push(pageMs)
-		totalMessages = total
+		totalMessages = Number(count.count)
 		lastPageCount = messages.length
 	}
 
@@ -301,9 +327,7 @@ async function benchmarkCron(iterations: number): Promise<BenchResult> {
 		const queryStart = performance.now()
 
 		// Use optimized TypedSQL query (same as production cron.server.ts)
-		const rawRecipients = await prisma.$queryRawTyped(
-			getrecipientsforcron(reminderCutoff),
-		)
+		const rawRecipients = await getRecipientsForCron(reminderCutoff)
 		const queryMs = performance.now() - queryStart
 
 		const computeStart = performance.now()
@@ -373,8 +397,8 @@ async function run() {
 	}
 
 	if (options.warmup) {
-		await prisma.recipient.findFirst({ select: { id: true } })
-		await prisma.message.findFirst({ select: { id: true } })
+		await db.selectFrom('Recipient').select('id').executeTakeFirst()
+		await db.selectFrom('Message').select('id').executeTakeFirst()
 	}
 
 	results.recipientsList = await benchmarkRecipientsList(options.iterations)
@@ -408,6 +432,6 @@ await run()
 		console.error('Benchmark failed:', error)
 		process.exitCode = 1
 	})
-	.finally(async () => {
-		await prisma.$disconnect()
+	.finally(() => {
+		sqliteStorage.close()
 	})

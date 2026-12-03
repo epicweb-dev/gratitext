@@ -2,7 +2,8 @@ import 'dotenv/config'
 import { performance } from 'node:perf_hooks'
 import { parseArgs } from 'node:util'
 import { getScheduleWindow } from '#app/utils/cron.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { batch, db } from '#app/utils/db.server.ts'
+import { sqliteStorage } from '#app/utils/storage/sqlite.server.ts'
 import {
 	NEXT_SCHEDULE_SENTINEL_DATE,
 	PREV_SCHEDULE_SENTINEL_DATE,
@@ -24,7 +25,10 @@ function parseOptions(): BackfillOptions {
 
 	const batchSize = Number(values['batch-size'] ?? 200)
 	return {
-		batchSize: Number.isFinite(batchSize) && batchSize > 0 ? batchSize : 200,
+		batchSize:
+			Number.isFinite(batchSize) && batchSize > 0
+				? Math.min(Math.floor(batchSize), 1000)
+				: 200,
 		onlyMissing: values['only-missing'] ?? false,
 	}
 }
@@ -33,33 +37,47 @@ async function run() {
 	const options = parseOptions()
 	const start = performance.now()
 
-	const lastSentRows = await prisma.message.groupBy({
-		by: ['recipientId'],
-		_max: { sentAt: true },
-		where: { sentAt: { not: null } },
-	})
+	const lastSentRows: { recipientId: string; lastSentAt: Date | null }[] = []
+	for (let offset = 0; ; offset += 500) {
+		const page = await db
+			.selectFrom('Message')
+			.select(['recipientId', (eb) => eb.fn.max('sentAt').as('lastSentAt')])
+			.where('sentAt', 'is not', null)
+			.groupBy('recipientId')
+			.orderBy('recipientId')
+			.limit(500)
+			.offset(offset)
+			.execute()
+		lastSentRows.push(...page)
+		if (page.length < 500) break
+	}
 	const lastSentMap = new Map(
-		lastSentRows.map((row) => [row.recipientId, row._max.sentAt ?? null]),
+		lastSentRows.map((row) => [row.recipientId, row.lastSentAt ?? null]),
 	)
 
-	const total = await prisma.recipient.count()
+	const totalResult = await db
+		.selectFrom('Recipient')
+		.select((eb) => eb.fn.countAll<number>().as('count'))
+		.executeTakeFirstOrThrow()
+	const total = Number(totalResult.count)
 	let offset = 0
 	let updated = 0
 
 	while (true) {
-		const recipients = await prisma.recipient.findMany({
-			orderBy: { id: 'asc' },
-			skip: offset,
-			take: options.batchSize,
-			select: {
-				id: true,
-				scheduleCron: true,
-				timeZone: true,
-				prevScheduledAt: true,
-				nextScheduledAt: true,
-				lastSentAt: true,
-			},
-		})
+		const recipients = await db
+			.selectFrom('Recipient')
+			.select([
+				'id',
+				'scheduleCron',
+				'timeZone',
+				'prevScheduledAt',
+				'nextScheduledAt',
+				'lastSentAt',
+			])
+			.orderBy('id')
+			.offset(offset)
+			.limit(options.batchSize)
+			.execute()
 
 		if (!recipients.length) break
 
@@ -104,14 +122,14 @@ async function run() {
 
 			if (!Object.keys(data).length) return []
 
-			return prisma.recipient.update({
-				where: { id: recipient.id },
-				data,
-			})
+			return db
+				.updateTable('Recipient')
+				.set({ ...data, updatedAt: new Date() })
+				.where('id', '=', recipient.id)
 		})
 
 		if (updates.length) {
-			await prisma.$transaction(updates)
+			await batch(updates, { atomic: false })
 			updated += updates.length
 		}
 
@@ -131,5 +149,5 @@ await run()
 		process.exitCode = 1
 	})
 	.finally(async () => {
-		await prisma.$disconnect()
+		sqliteStorage.close()
 	})

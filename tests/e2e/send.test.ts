@@ -1,11 +1,13 @@
 import { faker } from '@faker-js/faker'
+import { batch, db } from '#app/utils/db.server.ts'
 import { getScheduleWindow } from '#app/utils/cron.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
 import { deleteText, waitForText } from '#tests/mocks/utils.ts'
 import {
 	createMessage,
 	createRecipient,
 	expect,
+	insertMessage,
+	insertRecipient,
 	test,
 	waitFor,
 } from '#tests/playwright-utils.ts'
@@ -20,15 +22,11 @@ test('Users can write and send a message immediately', async ({
 	// Clean up any stale fixtures for this recipient
 	await deleteText(recipientData.phoneNumber)
 
-	const recipient = await prisma.recipient.create({
-		select: { id: true, phoneNumber: true },
-		data: {
-			...recipientData,
-			verified: true,
-			userId: user.id,
-			// TODO: make it more certain that the specified cron will never trigger during the test
-			scheduleCron: '0 0 1 1 1',
-		},
+	const recipient = await insertRecipient(user.id, {
+		...recipientData,
+		verified: true,
+		// TODO: make it more certain that the specified cron will never trigger during the test
+		scheduleCron: '0 0 1 1 1',
 	})
 
 	await page.goto(`/recipients/${recipient.id}`)
@@ -61,9 +59,10 @@ test('Users can write and send a message immediately', async ({
 
 	await expect(page.getByText(/message sent/i)).toBeVisible({ timeout: 15000 })
 
-	const sourceNumber = await prisma.sourceNumber.findFirstOrThrow({
-		select: { phoneNumber: true },
-	})
+	const sourceNumber = await db
+		.selectFrom('SourceNumber')
+		.select('phoneNumber')
+		.executeTakeFirstOrThrow()
 	const textMessage = await waitForText(recipient.phoneNumber, {
 		errorMessage: 'Text message not sent to recipient',
 	})
@@ -83,23 +82,15 @@ test('Scheduled messages go out on schedule', async ({ page, login }) => {
 	// Clean up any stale fixtures
 	await deleteText(recipientData.phoneNumber)
 
-	const recipient = await prisma.recipient.create({
-		select: { id: true, phoneNumber: true },
-		data: {
-			...recipientData,
-			verified: true,
-			userId: user.id,
-			scheduleCron: '0 0 1 1 1',
-		},
+	const recipient = await insertRecipient(user.id, {
+		...recipientData,
+		verified: true,
+		scheduleCron: '0 0 1 1 1',
 	})
 
-	const message = await prisma.message.create({
-		select: { id: true, content: true },
-		data: {
-			...createMessage(),
-			sentAt: null,
-			recipientId: recipient.id,
-		},
+	const message = await insertMessage(recipient.id, {
+		...createMessage(),
+		sentAt: null,
 	})
 
 	await page.goto(`/recipients/${recipient.id}`)
@@ -108,53 +99,53 @@ test('Scheduled messages go out on schedule', async ({ page, login }) => {
 		page.getByRole('textbox', { name: /message content/i }),
 	).toHaveValue(message.content)
 
-	await prisma.$transaction(async ($prisma) => {
-		const scheduleWindow = getScheduleWindow(
-			'* * * * *',
-			recipientData.timeZone,
-			new Date(),
-		)
-		await $prisma.recipient.update({
-			select: { id: true },
-			where: { id: recipient.id },
-			data: {
+	const scheduleWindow = getScheduleWindow(
+		'* * * * *',
+		recipientData.timeZone,
+		new Date(),
+	)
+	const readyUpdatedAt = new Date(Date.now() - 1000 * 60 * 2)
+	await batch([
+		db
+			.updateTable('Recipient')
+			.set({
 				scheduleCron: '* * * * *',
 				prevScheduledAt: scheduleWindow.prevScheduledAt,
 				nextScheduledAt: scheduleWindow.nextScheduledAt,
-			},
-		})
-		await $prisma.message.update({
-			where: { id: message.id },
-			select: { id: true },
-			data: {
-				// it needs to appear as though it was prepared before the time it was due to be sent.
-				updatedAt: new Date(new Date().getTime() - 1000 * 60 * 2),
-			},
-		})
-	})
+				updatedAt: new Date(),
+			})
+			.where('id', '=', recipient.id),
+		db
+			.updateTable('Message')
+			.set({ updatedAt: readyUpdatedAt })
+			.where('id', '=', message.id),
+	])
 
 	// Increase timeout for scheduled message test
 	test.setTimeout(90000)
 
 	await waitFor(
 		async () => {
-			const messageToSend = await prisma.message.findUnique({
-				select: { sentAt: true },
-				where: { id: message.id },
-			})
+			const messageToSend = await db
+				.selectFrom('Message')
+				.select('sentAt')
+				.where('id', '=', message.id)
+				.executeTakeFirst()
 			if (messageToSend?.sentAt) return messageToSend
 		},
 		{ timeout: 75000, errorMessage: 'Message was not sent within timeout' },
 	)
 
-	await prisma.recipient.update({
-		where: { id: recipient.id },
-		data: { scheduleCron: '0 0 1 1 1' },
-	})
+	await db
+		.updateTable('Recipient')
+		.set({ scheduleCron: '0 0 1 1 1', updatedAt: new Date() })
+		.where('id', '=', recipient.id)
+		.execute()
 
-	const sourceNumber = await prisma.sourceNumber.findFirstOrThrow({
-		select: { phoneNumber: true },
-	})
+	const sourceNumber = await db
+		.selectFrom('SourceNumber')
+		.select('phoneNumber')
+		.executeTakeFirstOrThrow()
 	const textMessage = await waitForText(recipient.phoneNumber, {
 		errorMessage: 'Scheduled text message not found',
 	})

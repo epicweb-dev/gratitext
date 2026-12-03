@@ -4,9 +4,11 @@ import { parseArgs } from 'node:util'
 import { faker } from '@faker-js/faker'
 import { createId } from '@paralleldrive/cuid2'
 import bcrypt from 'bcryptjs'
+import type { Compilable } from 'kysely'
+import { batch, db } from '#app/utils/db.server.ts'
 import { getScheduleWindow } from '#app/utils/cron.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
-import { type Prisma } from '#app/utils/prisma-generated.server/client.ts'
+import { sqliteStorage } from '#app/utils/storage/sqlite.server.ts'
+import { cleanupDb, seedAccessControl } from './db-utils.ts'
 
 type SeedOptions = {
 	users: number
@@ -45,6 +47,16 @@ const timeZones = [
 
 const usedUsernames = new Set<string>()
 const usedPhoneNumbers = new Set<string>()
+type MessageRow = {
+	id: string
+	recipientId: string
+	content: string
+	sentAt: Date | null
+	order: number
+	twilioId: string | null
+	createdAt: Date
+	updatedAt: Date
+}
 
 function createPhoneNumber() {
 	let phoneNumber = ''
@@ -56,7 +68,7 @@ function createPhoneNumber() {
 	return phoneNumber
 }
 
-function createUser() {
+function createUserData() {
 	let username = ''
 	do {
 		username = `user_${createId()}`
@@ -74,26 +86,7 @@ function createUser() {
 }
 
 function createPassword(password: string) {
-	return {
-		hash: bcrypt.hashSync(password, 10),
-	}
-}
-
-async function cleanupDb() {
-	const tables = await prisma.$queryRawUnsafe<{ name: string }[]>(
-		`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_prisma_migrations';`,
-	)
-
-	try {
-		await prisma.$executeRawUnsafe(`PRAGMA foreign_keys = OFF`)
-		await prisma.$transaction(
-			tables.map(({ name }) =>
-				prisma.$executeRawUnsafe(`DELETE from "${name}"`),
-			),
-		)
-	} finally {
-		await prisma.$executeRawUnsafe(`PRAGMA foreign_keys = ON`)
-	}
+	return { hash: bcrypt.hashSync(password, 10) }
 }
 
 function parseNumber(value: unknown, fallback: number, name: string) {
@@ -162,69 +155,31 @@ function parseOptions(): SeedOptions {
 	}
 }
 
-async function ensurePermissions() {
-	const count = await prisma.permission.count()
-	if (count > 0) return
-
-	const entities = ['user', 'recipient', 'message']
-	const actions = ['create', 'read', 'update', 'delete']
-	const accesses = ['own', 'any'] as const
-	const data: Array<{ entity: string; action: string; access: 'own' | 'any' }> =
-		[]
-
-	for (const entity of entities) {
-		for (const action of actions) {
-			for (const access of accesses) {
-				data.push({ entity, action, access })
-			}
-		}
-	}
-
-	await prisma.permission.createMany({ data })
-}
-
-async function ensureRoles() {
-	const userRole = await prisma.role.findUnique({ where: { name: 'user' } })
-	const adminRole = await prisma.role.findUnique({ where: { name: 'admin' } })
-
-	if (!userRole) {
-		await prisma.role.create({
-			data: {
-				name: 'user',
-				permissions: {
-					connect: await prisma.permission.findMany({
-						select: { id: true },
-						where: { access: 'own' },
-					}),
-				},
-			},
-		})
-	}
-
-	if (!adminRole) {
-		await prisma.role.create({
-			data: {
-				name: 'admin',
-				permissions: {
-					connect: await prisma.permission.findMany({
-						select: { id: true },
-						where: { access: 'any' },
-					}),
-				},
-			},
-		})
-	}
+async function ensureAccessControl() {
+	const permissionCount = await db
+		.selectFrom('Permission')
+		.select((eb) => eb.fn.countAll<number>().as('count'))
+		.executeTakeFirstOrThrow()
+	if (Number(permissionCount.count) === 0) await seedAccessControl()
 }
 
 async function ensureSourceNumber() {
-	const existing = await prisma.sourceNumber.findFirst({
-		select: { id: true },
-	})
+	const existing = await db
+		.selectFrom('SourceNumber')
+		.select('id')
+		.executeTakeFirst()
 	if (existing) return
 
-	await prisma.sourceNumber.create({
-		data: { phoneNumber: '555-555-5555' },
-	})
+	const now = new Date()
+	await db
+		.insertInto('SourceNumber')
+		.values({
+			id: createId(),
+			phoneNumber: '555-555-5555',
+			createdAt: now,
+			updatedAt: now,
+		})
+		.execute()
 }
 
 function buildMessageContent(index: number) {
@@ -265,8 +220,12 @@ async function seedLargeData(options: SeedOptions) {
 	}
 
 	console.time('base-data')
-	await ensurePermissions()
-	await ensureRoles()
+	await ensureAccessControl()
+	const userRole = await db
+		.selectFrom('Role')
+		.select('id')
+		.where('name', '=', 'user')
+		.executeTakeFirstOrThrow()
 	await ensureSourceNumber()
 	console.timeEnd('base-data')
 
@@ -275,37 +234,43 @@ async function seedLargeData(options: SeedOptions) {
 	console.log(`Target recipients: ${totalRecipients}`)
 	console.log(`Target messages: ${totalMessages}`)
 
-	const fallbackSchedule: string = cronSchedules[0] ?? '0 0 9 * * 1-5'
-	const fallbackTimeZone: string = timeZones[0] ?? 'America/Denver'
-	const messageBatch: Prisma.MessageCreateManyInput[] = []
+	const fallbackSchedule = cronSchedules[0] ?? '0 0 9 * * 1-5'
+	const fallbackTimeZone = timeZones[0] ?? 'America/Denver'
+	const messageBatch: MessageRow[] = []
+	const lastSentUpdates: Compilable<unknown>[] = []
 	const progressInterval = Math.max(1, Math.floor(options.users / 10))
 	const loadStart = performance.now()
 
 	for (let userIndex = 0; userIndex < options.users; userIndex++) {
-		const userData = createUser()
-		const stripeId = `cus_${createId()}`
-
-		const user = await prisma.user.create({
-			select: { id: true },
-			data: {
+		const userData = createUserData()
+		const userId = createId()
+		const userNow = new Date()
+		await batch([
+			db.insertInto('User').values({
+				id: userId,
 				...userData,
-				stripeId,
-				password: { create: createPassword(userData.username) },
-				roles: { connect: { name: 'user' } },
-			},
-		})
+				stripeId: `cus_${createId()}`,
+				createdAt: userNow,
+				updatedAt: userNow,
+			}),
+			db.insertInto('Password').values({
+				userId,
+				hash: createPassword(userData.username).hash,
+			}),
+			db.insertInto('_RoleToUser').values({ A: userRole.id, B: userId }),
+		])
 
-		const recipients: Prisma.RecipientCreateManyInput[] = Array.from(
+		const now = new Date()
+		const recipients = Array.from(
 			{ length: options.recipientsPerUser },
 			(_, index) => {
 				const lastRemindedAt =
 					Math.random() > 0.5
 						? new Date(Date.now() - 1000 * 60 * 60 * 24 * 30)
 						: null
-				const scheduleCron: string =
+				const scheduleCron =
 					cronSchedules[index % cronSchedules.length] ?? fallbackSchedule
-				const timeZone: string =
-					timeZones[index % timeZones.length] ?? fallbackTimeZone
+				const timeZone = timeZones[index % timeZones.length] ?? fallbackTimeZone
 				const scheduleWindow = getScheduleWindow(
 					scheduleCron,
 					timeZone,
@@ -313,7 +278,7 @@ async function seedLargeData(options: SeedOptions) {
 				)
 				return {
 					id: createId(),
-					userId: user.id,
+					userId,
 					name: faker.person.fullName(),
 					phoneNumber: createPhoneNumber(),
 					verified: true,
@@ -323,17 +288,17 @@ async function seedLargeData(options: SeedOptions) {
 					prevScheduledAt: scheduleWindow.prevScheduledAt,
 					nextScheduledAt: scheduleWindow.nextScheduledAt,
 					lastRemindedAt,
+					lastSentAt: null,
+					createdAt: now,
+					updatedAt: now,
 				}
 			},
 		)
-
-		await prisma.recipient.createMany({ data: recipients })
+		if (recipients.length) {
+			await db.insertInto('Recipient').values(recipients).execute()
+		}
 
 		for (const recipient of recipients) {
-			const recipientId: string = recipient.id ?? ''
-			if (!recipientId) {
-				throw new Error('Recipient id missing during message creation')
-			}
 			let lastSentAt: Date | null = null
 			const sentCount = Math.floor(
 				options.messagesPerRecipient * options.sentRatio,
@@ -351,23 +316,30 @@ async function seedLargeData(options: SeedOptions) {
 
 				messageBatch.push({
 					id: createId(),
-					recipientId,
+					recipientId: recipient.id,
 					content: buildMessageContent(messageIndex),
 					sentAt,
 					order: messageIndex + 1,
 					twilioId: sentAt ? createId() : null,
+					createdAt: now,
+					updatedAt: now,
 				})
 
 				if (messageBatch.length >= options.messageBatchSize) {
-					await prisma.message.createMany({ data: messageBatch })
+					await db.insertInto('Message').values(messageBatch).execute()
 					messageBatch.length = 0
 				}
 			}
 			if (lastSentAt) {
-				await prisma.recipient.update({
-					where: { id: recipientId },
-					data: { lastSentAt },
-				})
+				lastSentUpdates.push(
+					db
+						.updateTable('Recipient')
+						.set({ lastSentAt, updatedAt: new Date() })
+						.where('id', '=', recipient.id),
+				)
+				if (lastSentUpdates.length >= 50) {
+					await batch(lastSentUpdates.splice(0), { atomic: false })
+				}
 			}
 		}
 
@@ -380,24 +352,32 @@ async function seedLargeData(options: SeedOptions) {
 	}
 
 	if (messageBatch.length) {
-		await prisma.message.createMany({ data: messageBatch })
-		messageBatch.length = 0
+		await db.insertInto('Message').values(messageBatch).execute()
+	}
+	if (lastSentUpdates.length) {
+		await batch(lastSentUpdates, { atomic: false })
 	}
 
-	const [usersCount, recipientsCount, messagesCount] =
-		await prisma.$transaction([
-			prisma.user.count(),
-			prisma.recipient.count(),
-			prisma.message.count(),
-		])
+	const users = await db
+		.selectFrom('User')
+		.select((eb) => eb.fn.countAll<number>().as('count'))
+		.executeTakeFirstOrThrow()
+	const recipients = await db
+		.selectFrom('Recipient')
+		.select((eb) => eb.fn.countAll<number>().as('count'))
+		.executeTakeFirstOrThrow()
+	const messages = await db
+		.selectFrom('Message')
+		.select((eb) => eb.fn.countAll<number>().as('count'))
+		.executeTakeFirstOrThrow()
 
 	console.log('Load complete.')
 	console.log(
 		JSON.stringify(
 			{
-				users: usersCount,
-				recipients: recipientsCount,
-				messages: messagesCount,
+				users: Number(users.count),
+				recipients: Number(recipients.count),
+				messages: Number(messages.count),
 			},
 			null,
 			2,
@@ -412,6 +392,6 @@ await seedLargeData(options)
 		console.error('Benchmark data load failed:', error)
 		process.exitCode = 1
 	})
-	.finally(async () => {
-		await prisma.$disconnect()
+	.finally(() => {
+		sqliteStorage.close()
 	})

@@ -2,13 +2,12 @@ import path from 'node:path'
 import { type spyOn as spyOnType } from 'bun:test'
 import fsExtra from 'fs-extra'
 import 'dotenv/config'
+import { testWorkerId } from './test-worker-id.ts'
 
-const workerId =
-	process.env.BUN_TEST_WORKER_ID ?? process.env.VITEST_POOL_ID ?? '0'
-const databaseFile = `./tests/prisma/data.${workerId}.db`
-const cacheDatabaseFile = `./tests/prisma/cache.${workerId}.db`
+const databaseFile = `./tests/prisma/data.${testWorkerId}.db`
+const cacheDatabaseFile = `./tests/prisma/cache.${testWorkerId}.db`
 process.env.NODE_ENV = 'test'
-process.env.DATABASE_URL = `file:${path.join(process.cwd(), databaseFile)}`
+process.env.DATABASE_PATH = path.join(process.cwd(), databaseFile)
 process.env.CACHE_DATABASE_PATH = path.join(process.cwd(), cacheDatabaseFile)
 const databasePath = path.join(process.cwd(), databaseFile)
 
@@ -19,6 +18,7 @@ const { BASE_DATABASE_PATH, setup } = await import('./global-setup.ts')
 
 await setup()
 await fsExtra.copyFile(BASE_DATABASE_PATH, databasePath)
+await fsExtra.remove(BASE_DATABASE_PATH)
 await import('./db-setup.ts')
 
 const { afterEach, beforeEach, spyOn } = await import('bun:test')

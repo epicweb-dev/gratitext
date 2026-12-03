@@ -1,7 +1,7 @@
 import { invariant } from '@epic-web/invariant'
 import { faker } from '@faker-js/faker'
 import { verifyUserPassword } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { deleteText, waitForText } from '#tests/mocks/utils.ts'
 import {
 	createPhoneNumber,
@@ -119,10 +119,11 @@ test('Users can change their phone number', async ({ page, login }) => {
 		timeout: 15000,
 	})
 
-	const updatedUser = await prisma.user.findUnique({
-		where: { id: preUpdateUser.id },
-		select: { phoneNumber: true },
-	})
+	const updatedUser = await db
+		.selectFrom('User')
+		.select('phoneNumber')
+		.where('id', '=', preUpdateUser.id)
+		.executeTakeFirst()
 	invariant(updatedUser, 'Updated user not found')
 	expect(updatedUser.phoneNumber).toBe(newPhoneNumber)
 

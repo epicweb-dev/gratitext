@@ -1,16 +1,12 @@
 import { faker } from '@faker-js/faker'
-import { prisma } from '#app/utils/db.server.ts'
-import { createRecipient, expect, test } from '#tests/playwright-utils.ts'
+import { createId } from '@paralleldrive/cuid2'
+import { db } from '#app/utils/db.server.ts'
+import { expect, insertRecipient, test } from '#tests/playwright-utils.ts'
 
 async function createVerifiedRecipient(userId: string) {
-	return prisma.recipient.create({
-		select: { id: true },
-		data: {
-			...createRecipient(),
-			verified: true,
-			userId,
-			scheduleCron: '0 0 1 1 1',
-		},
+	return insertRecipient(userId, {
+		verified: true,
+		scheduleCron: '0 0 1 1 1',
 	})
 }
 
@@ -30,10 +26,11 @@ test('Enter adds a newline to a new message instead of queueing it', async ({
 	await input.pressSequentially('Second line')
 	await expect(input).toHaveValue('First line\nSecond line')
 	const getQueuedContent = async () => {
-		const messages = await prisma.message.findMany({
-			where: { recipientId: recipient.id },
-			select: { content: true },
-		})
+		const messages = await db
+			.selectFrom('Message')
+			.select('content')
+			.where('recipientId', '=', recipient.id)
+			.execute()
 		return messages.map((m) => m.content).sort()
 	}
 	expect(await getQueuedContent()).toEqual([])
@@ -58,14 +55,22 @@ test('Scrolling to the top of the thread loads earlier messages', async ({
 	const recipient = await createVerifiedRecipient(user.id)
 	const messageCount = 75
 	const firstSentAt = new Date('2025-01-01T12:00:00Z').getTime()
-	await prisma.message.createMany({
-		data: Array.from({ length: messageCount }, (_, i) => ({
-			recipientId: recipient.id,
-			content: `Past message ${i + 1}`,
-			sentAt: new Date(firstSentAt + i * 1000 * 60 * 60 * 24),
-			order: i,
-		})),
-	})
+	const now = new Date()
+	await db
+		.insertInto('Message')
+		.values(
+			Array.from({ length: messageCount }, (_, i) => ({
+				id: createId(),
+				createdAt: now,
+				updatedAt: now,
+				twilioId: null,
+				recipientId: recipient.id,
+				content: `Past message ${i + 1}`,
+				sentAt: new Date(firstSentAt + i * 1000 * 60 * 60 * 24),
+				order: i,
+			})),
+		)
+		.execute()
 
 	await page.goto(`/recipients/${recipient.id}`)
 	await page.waitForLoadState('networkidle')
