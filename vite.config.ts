@@ -24,7 +24,7 @@ export default defineConfig(async (config) => {
 		ssr: KODY_BUILD
 			? {
 					target: 'webworker',
-					external: ['kody:runtime', 'kysely', 'react-router'],
+					external: ['kody:runtime', 'kysely', 'react-router', 'react', 'react-dom'],
 					noExternal: true,
 					resolve: {
 						conditions: [
