@@ -3,7 +3,7 @@ import { default as defaultConfig } from '@epic-web/config/eslint'
 /** @type {import("eslint").Linter.Config} */
 export default [
 	{
-		ignores: ['build-kody/**'],
+		ignores: ['build-kody/**', 'dist-kody/**'],
 	},
 	...defaultConfig,
 	// add custom config objects here:

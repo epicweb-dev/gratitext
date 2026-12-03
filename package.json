@@ -36,8 +36,9 @@
     "migrate:local": "bun ./scripts/migrate.ts",
     "generate:kody-migrations": "bun ./scripts/generate-kody-migrations.ts",
     "validate": "run-p test lint typecheck test:e2e:run",
-    "build:kody": "run-s build:icons build:kody:app",
-    "build:kody:app": "bun run generate:kody-migrations && KODY_BUILD=true react-router build && bun ./kody/postbuild.ts"
+    "build:kody": "run-s build:icons build:kody:app build:kody:package",
+    "build:kody:app": "bun run generate:kody-migrations && KODY_BUILD=true react-router build && bun ./kody/postbuild.ts",
+    "build:kody:package": "bun ./scripts/build-kody-package.ts"
   },
   "prettier": "@epic-web/config/prettier",
   "eslintIgnore": [
@@ -203,7 +204,7 @@
         "entry": "./kody/jobs/send-due-texts.ts",
         "schedule": {
           "type": "cron",
-          "expression": "* * * * *"
+          "expression": "*/15 * * * *"
         },
         "timezone": "UTC",
         "enabled": false

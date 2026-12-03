@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises'
+import { rewriteWorkerBundle } from './worker-postbuild.ts'
 
 // Kody's server runtime rejects eval/new Function and non-literal import().
 // The bundled vendor code only uses them in paths a prebuilt server never runs.
@@ -27,14 +28,5 @@ for (const [key, entry] of Object.entries(server)) {
 
 await fs.writeFile(
 	serverEntry,
-	code
-		// Rollup CJS interop leaves virtual ids for builtins that CJS deps require.
-		.replace(/"\\0(node:[\w/]+)\?commonjs-external"/g, '"$1"')
-		// lodash-style global lookup
-		.replaceAll('Function("return this")()', 'globalThis')
-		// React Router's lazy route-module loader; route modules are bundled statically.
-		.replace(
-			/\bimport\(([A-Za-z_$][\w$]*\.module)\)/g,
-			'Promise.reject(new Error("Lazy route modules are not supported on the server"))',
-		),
+	rewriteWorkerBundle(code),
 )

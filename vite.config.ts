@@ -11,6 +11,7 @@ const KODY_BUILD = Boolean(process.env.KODY_BUILD)
 export default defineConfig(async (config) => {
 	const define: Record<string, string> = {}
 	if (KODY_BUILD && config.isSsrBuild) {
+		define['process.env.NODE_ENV'] = '"production"'
 		define['process.env'] = 'globalThis.process.env'
 	} else if (process.env.KODY_DEBUG) {
 		define['process.env.NODE_ENV'] = '"development"'
@@ -23,10 +24,16 @@ export default defineConfig(async (config) => {
 		ssr: KODY_BUILD
 			? {
 					target: 'webworker',
-					external: ['kody:runtime'],
+					external: ['kody:runtime', 'kysely', 'react-router'],
 					noExternal: true,
 					resolve: {
-						conditions: ['workerd', 'worker', 'module', 'import'],
+						conditions: [
+							'workerd',
+							'worker',
+							'module',
+							'import',
+							'development|production',
+						],
 					},
 				}
 			: undefined,
