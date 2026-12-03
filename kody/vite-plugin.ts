@@ -1,8 +1,9 @@
 import path from 'node:path'
 import { type Plugin } from 'vite'
 
-const stubbed = ['db.server.ts', 'cache.server.ts', 'litefs.server.ts', 'cron-runner.server.ts']
+const stubbed = ['cache.server.ts', 'litefs.server.ts', 'cron-runner.server.ts']
 const stubDir = path.join(import.meta.dirname, 'stubs')
+const kodyStorage = path.join(import.meta.dirname, 'storage.ts')
 
 export function kodyStubs(): Plugin {
 	return {
@@ -16,9 +17,11 @@ export function kodyStubs(): Plugin {
 			const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
 			if (!resolved) return null
 			const file = resolved.id.split('?')[0]!
+			if (file.endsWith('/app/utils/storage/sqlite.server.ts')) {
+				return kodyStorage
+			}
 			const match = stubbed.find((name) => file.endsWith(`/app/utils/${name}`) || file.endsWith(`/app/utils/${name.replace(/\.ts$/, '')}`))
 			return match ? path.join(stubDir, match) : null
 		},
 	}
 }
-

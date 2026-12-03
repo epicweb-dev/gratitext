@@ -20,6 +20,7 @@ export default defineConfig(async (config) => ({
 	ssr: KODY_BUILD
 		? {
 				target: 'webworker',
+				external: ['kody:runtime'],
 				noExternal: true,
 				resolve: { conditions: ['workerd', 'worker', 'module', 'import'] },
 			}
@@ -32,7 +33,14 @@ export default defineConfig(async (config) => ({
 
 		rollupOptions: {
 			input: config.isSsrBuild && !KODY_BUILD ? './server/app.ts' : undefined,
-			external: [/node:.*/, /bun:.*/, 'stream', 'crypto', 'fsevents'],
+			external: [
+				/kody:runtime/,
+				/node:.*/,
+				/bun:.*/,
+				'stream',
+				'crypto',
+				'fsevents',
+			],
 		},
 
 		assetsInlineLimit: (source: string) => {

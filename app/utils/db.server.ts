@@ -1,49 +1,51 @@
-import { remember } from '@epic-web/remember'
-import { PrismaLibSql } from '@prisma/adapter-libsql'
-import chalk from 'chalk'
-import { PrismaClient } from '#app/utils/prisma-generated.server/client.ts'
+import { Kysely, type Compilable } from 'kysely'
+import { parseRow, toSqlValue, SqlStorageDialect } from './storage/kysely-dialect.ts'
+import type { DB } from './storage/schema.ts'
+import { sqliteStorage } from './storage/sqlite.server.ts'
+import type { SqlBatchEntry, SqlResult, SqlStorage } from './storage/types.ts'
 
-export const prisma = remember('prisma', () => {
-	// NOTE: if you change anything in this function you'll need to restart
-	// the dev server to see your changes.
+const maxBatchEntries = 50
 
-	const envLogThreshold = Number(process.env.PRISMA_QUERY_LOG_THRESHOLD_MS)
-	const logThreshold =
-		Number.isFinite(envLogThreshold) && envLogThreshold >= 0
-			? envLogThreshold
-			: process.env.NODE_ENV === 'production'
-				? 200
-				: 20
-	const url = process.env.DATABASE_URL
-	if (!url) {
-		throw new Error(
-			'DATABASE_URL is required (expected a file: URL for SQLite).',
+export const storage: SqlStorage = sqliteStorage
+
+export async function batch(
+	queries: readonly Compilable<unknown>[],
+	options: { atomic?: boolean } = {},
+): Promise<SqlResult[]> {
+	if (!queries.length) return []
+	if (queries.length > maxBatchEntries && options.atomic !== false) {
+		throw new RangeError(
+			`Atomic db.batch() supports at most ${maxBatchEntries} queries.`,
 		)
 	}
 
-	const client = new PrismaClient({
-		adapter: new PrismaLibSql({ url }),
-		log: [
-			{ level: 'query', emit: 'event' },
-			{ level: 'error', emit: 'stdout' },
-			{ level: 'warn', emit: 'stdout' },
-		],
+	const entries = queries.map((query) => {
+		const compiled = query.compile()
+		return {
+			query: compiled.sql,
+			params: compiled.parameters.map(toSqlValue),
+		} satisfies SqlBatchEntry
 	})
-	client.$on('query', async (e) => {
-		if (e.duration < logThreshold) return
-		const color =
-			e.duration < logThreshold * 1.1
-				? 'green'
-				: e.duration < logThreshold * 1.2
-					? 'blue'
-					: e.duration < logThreshold * 1.3
-						? 'yellow'
-						: e.duration < logThreshold * 1.4
-							? 'redBright'
-							: 'red'
-		const dur = chalk[color](`${e.duration}ms`)
-		console.info(`prisma:query - ${dur} - ${e.query}`)
-	})
-	void client.$connect()
-	return client
+	const chunks =
+		entries.length <= maxBatchEntries
+			? [entries]
+			: Array.from(
+					{ length: Math.ceil(entries.length / maxBatchEntries) },
+					(_, index) =>
+						entries.slice(index * maxBatchEntries, (index + 1) * maxBatchEntries),
+				)
+	const results: SqlResult[] = []
+	for (const chunk of chunks) {
+		results.push(...(await storage.sqlBatch(chunk)))
+	}
+	return results.map((result) => ({
+		...result,
+		rows: result.rows.map(parseRow),
+	}))
+}
+
+const kysely = new Kysely<DB>({
+	dialect: new SqlStorageDialect(storage),
 })
+
+export const db = Object.assign(kysely, { batch })
