@@ -2,6 +2,7 @@ import { createId as cuid } from '@paralleldrive/cuid2'
 import { createCookieSessionStorage, redirect } from 'react-router'
 import { z } from 'zod'
 import { combineHeaders } from './misc.tsx'
+import { getCookieName } from './cookie-name.server.ts'
 
 export const toastKey = 'toast'
 
@@ -15,16 +16,34 @@ const ToastSchema = z.object({
 export type Toast = z.infer<typeof ToastSchema>
 export type ToastInput = z.input<typeof ToastSchema>
 
-export const toastSessionStorage = createCookieSessionStorage({
-	cookie: {
-		name: 'en_toast',
+type ToastSessionStorage = ReturnType<
+	typeof createCookieSessionStorage<Record<string, any>>
+>
+let storage: ToastSessionStorage | undefined
+
+function getStorage() {
+	storage ??= createCookieSessionStorage<Record<string, any>>({
+		cookie: {
+		name: getCookieName('en_toast'),
 		sameSite: 'lax',
 		path: '/',
 		httpOnly: true,
-		secrets: process.env.SESSION_SECRET.split(','),
+		secrets: (process.env.SESSION_SECRET ?? '').split(',').filter(Boolean),
 		secure: process.env.NODE_ENV === 'production',
+		},
+	})
+	return storage
+}
+
+export const toastSessionStorage = new Proxy(
+	{} as ToastSessionStorage,
+	{
+		get(_target, property) {
+			const value = Reflect.get(getStorage(), property)
+			return typeof value === 'function' ? value.bind(getStorage()) : value
+		},
 	},
-})
+)
 
 export async function redirectWithToast(
 	url: string,

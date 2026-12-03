@@ -163,14 +163,51 @@
   },
   "exports": {
     ".": "./kody/app.ts",
-    "./migrate": "./kody/migrate.ts"
+    "./migrate": "./kody/migrate.ts",
+    "./webhooks/twilio-sms": "./kody/webhooks/twilio-sms.ts"
   },
   "kody": {
     "id": "gratitext",
     "description": "GratiText: send thoughtful gratitude texts on a schedule",
     "app": {
       "entry": "./kody/app.ts",
-      "assets": "./build-kody/client"
+      "assets": {
+        "directory": "./build-kody/client",
+        "immutable": ["assets"]
+      }
+    },
+    "credentials": {
+      "twilio": {
+        "description": "Twilio account used to send GratiText SMS and to verify inbound SMS webhooks"
+      },
+      "stripe": {
+        "description": "Stripe account used to read GratiText subscriptions and open the billing portal"
+      }
+    },
+    "webhooks": [
+      {
+        "name": "twilio-sms",
+        "export": "./webhooks/twilio-sms",
+        "responseMode": "sync",
+        "verification": {
+          "type": "hmac-sha1",
+          "header": "X-Twilio-Signature",
+          "secretName": "twilio",
+          "encoding": "base64",
+          "signedPayload": "url.form-sorted"
+        }
+      }
+    ],
+    "jobs": {
+      "send-due-texts": {
+        "entry": "./kody/jobs/send-due-texts.ts",
+        "schedule": {
+          "type": "cron",
+          "expression": "* * * * *"
+        },
+        "timezone": "UTC",
+        "enabled": false
+      }
     }
   }
 }

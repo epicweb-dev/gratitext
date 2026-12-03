@@ -1,4 +1,5 @@
 import type { AppLoadContext, ServerBuild } from 'react-router'
+import { kody } from 'kody:runtime'
 
 const APEX_HOST = 'gratitext.app'
 const CANONICAL_HOST = `www.${APEX_HOST}`
@@ -92,7 +93,43 @@ export async function handleKodyRequest(
 		return createRedirectResponse(`${safePath}${url.search}`, 302)
 	}
 
+	const rateLimit = await checkRateLimit(request, url.pathname)
+	if (rateLimit) return rateLimit
+
 	const cspNonce = createCspNonce()
 	const response = await handleRequest(request, { cspNonce, serverBuild })
 	return addHelmetHeaders(response, cspNonce)
+}
+
+async function checkRateLimit(request: Request, path: string) {
+	const sensitivePaths = [
+		'/login',
+		'/signup',
+		'/verify',
+		'/admin',
+		'/onboarding',
+		'/reset-password',
+		'/settings/profile',
+		'/resources/login',
+		'/resources/verify',
+	]
+	const isSafeMethod = request.method === 'GET' || request.method === 'HEAD'
+	const tier =
+		isSafeMethod && !path.includes('/verify')
+			? 'read'
+			: isSafeMethod || sensitivePaths.some((value) => path.includes(value))
+				? 'auth'
+				: 'write'
+	const limit = tier === 'read' ? 500 : tier === 'auth' ? 7 : 20
+	const ip = request.headers.get('CF-Connecting-IP')?.trim() || 'unknown'
+	const result = await kody.appRateLimit({
+		key: `${tier}:${ip}`,
+		limit,
+		windowSeconds: 60,
+	})
+	if (result.allowed) return null
+	return new Response('Too many requests, please try again later.', {
+		status: 429,
+		headers: { 'Retry-After': String(result.retryAfterSeconds) },
+	})
 }

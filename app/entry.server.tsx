@@ -10,7 +10,7 @@ import {
 } from 'react-router'
 import { getSessionRenewal, sessionKey } from './utils/auth.server.ts'
 import { init as initCron } from './utils/cron-runner.server.ts'
-import { getEnv, init as initEnv } from './utils/env.server.ts'
+import { getEnv } from './utils/env.server.ts'
 import { shouldReportToSentry } from './utils/error-reporting.server.ts'
 import { getInstanceInfo } from './utils/litefs.server.ts'
 import { NonceProvider } from './utils/nonce-provider.ts'
@@ -19,7 +19,6 @@ import { makeTimings } from './utils/timing.server.ts'
 
 const ABORT_DELAY = 5000
 
-initEnv()
 global.ENV = getEnv()
 
 void initCron()

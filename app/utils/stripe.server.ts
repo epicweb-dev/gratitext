@@ -1,15 +1,22 @@
 import { invariantResponse } from '@epic-web/invariant'
 import { z } from 'zod'
 import { cache, cachified } from './cache.server.ts'
+import { fetchStripe } from './credential-fetch.server.ts'
+
+function requiredConfig(name: string) {
+	const value = process.env[name]
+	if (!value) throw new Error(`${name} is required for this Stripe feature.`)
+	return value
+}
 
 const SessionSchema = z.object({
 	customer: z.string(),
 })
 
 export async function getCustomerIdFromSession(sessionId: string) {
-	const response = await fetch(
+	const response = await fetchStripe(
 		`https://api.stripe.com/v1/checkout/sessions/${sessionId}`,
-		{ headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` } },
+		{ headers: {} },
 	)
 	if (!response.ok) {
 		console.error(await response.text())
@@ -44,12 +51,11 @@ const ProductsDataSchema = z.object({
 	cancelAt: z.number().nullable(),
 })
 
-const ProductMap = {
-	[process.env.STRIPE_BASIC_PRODUCT]: 'basic',
-	[process.env.STRIPE_PREMIUM_PRODUCT]: 'premium',
-} as const
-
 export async function getCustomerProducts(customerId: string) {
+	const productMap: Record<string, 'basic' | 'premium'> = {
+		[requiredConfig('STRIPE_BASIC_PRODUCT')]: 'basic',
+		[requiredConfig('STRIPE_PREMIUM_PRODUCT')]: 'premium',
+	}
 	const productsData = await cachified({
 		key: `customer-products-${customerId}`,
 		cache,
@@ -60,11 +66,9 @@ export async function getCustomerProducts(customerId: string) {
 			const params = new URLSearchParams({
 				customer: customerId,
 			})
-			const response = await fetch(
+			const response = await fetchStripe(
 				`https://api.stripe.com/v1/subscriptions?${params}`,
-				{
-					headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` },
-				},
+				{ headers: {} },
 			)
 			if (!response.ok) {
 				console.error(await response.text())
@@ -73,7 +77,7 @@ export async function getCustomerProducts(customerId: string) {
 			const json = await response.json()
 			const { data } = SubscriptionSchema.parse(json)
 			const products = data
-				.flatMap((d) => d.items.data.map((i) => ProductMap[i.plan.product]))
+				.flatMap((d) => d.items.data.map((i) => productMap[i.plan.product]))
 				.filter(Boolean)
 			const cancelAt =
 				data
@@ -107,12 +111,11 @@ export async function createCustomerPortalSession(
 	customerId: string,
 	{ returnUrl }: { returnUrl: string },
 ) {
-	const response = await fetch(
+	const response = await fetchStripe(
 		'https://api.stripe.com/v1/billing_portal/sessions',
 		{
 			method: 'POST',
 			headers: {
-				Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`,
 				'Content-Type': 'application/x-www-form-urlencoded',
 			},
 			body: new URLSearchParams({

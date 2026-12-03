@@ -10,6 +10,11 @@
   </p>
 </div>
 
+## Intent
+
+GratiText helps people build a habit of expressing gratitude through scheduled,
+personal text messages to the people they love.
+
 ## Setup
 
 1. Copy the example environment file:

@@ -5,6 +5,7 @@
 !/AGENTS.md
 !/kody/
 !/build-kody/
+!/build-kody/**
 /kody/stubs/
 /kody/vite-plugin.ts
 /kody/postbuild.ts

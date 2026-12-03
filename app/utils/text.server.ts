@@ -6,8 +6,13 @@ import {
 	PREV_SCHEDULE_SENTINEL_DATE,
 } from './schedule-constants.server.ts'
 import { getCustomerProducts } from './stripe.server.ts'
+import { fetchTwilio } from './credential-fetch.server.ts'
 
-const { TWILIO_SID, TWILIO_TOKEN } = process.env
+function requireTwilioSid() {
+	const value = process.env.TWILIO_SID
+	if (!value) throw new Error('TWILIO_SID is required to send SMS.')
+	return value
+}
 
 const TwilioResponseSchema = z.union([
 	z.object({
@@ -178,13 +183,12 @@ export async function sendText({
 		From: sourceNumber.phoneNumber,
 		Body: message,
 	})
-	const response = await fetch(
-		`https://api.twilio.com/2010-04-01/Accounts/${TWILIO_SID}/Messages.json`,
+	const response = await fetchTwilio(
+		`https://api.twilio.com/2010-04-01/Accounts/${requireTwilioSid()}/Messages.json`,
 		{
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/x-www-form-urlencoded',
-				Authorization: `Basic ${btoa(`${TWILIO_SID}:${TWILIO_TOKEN}`)}`,
 			},
 			body: params.toString(),
 		},

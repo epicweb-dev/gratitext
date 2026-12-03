@@ -13,7 +13,9 @@ import morgan from 'morgan'
 import { migrateStorage } from '#app/utils/storage/migrate.server.ts'
 import { loadMigrations } from '#app/utils/storage/load-migrations.server.ts'
 import { sqliteStorage } from '#app/utils/storage/sqlite.server.ts'
+import { init as initEnv } from '#app/utils/env.server.ts'
 
+initEnv()
 await migrateStorage(sqliteStorage, await loadMigrations())
 
 const MODE = process.env.NODE_ENV ?? 'development'

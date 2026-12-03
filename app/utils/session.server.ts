@@ -1,38 +1,41 @@
 import { createCookieSessionStorage } from 'react-router'
+import { getCookieName } from './cookie-name.server.ts'
 
-export const authSessionStorage = createCookieSessionStorage({
-	cookie: {
-		name: 'en_session',
-		sameSite: 'lax', // CSRF protection is advised if changing to 'none'
-		path: '/',
-		httpOnly: true,
-		secrets: process.env.SESSION_SECRET.split(','),
-		secure: process.env.NODE_ENV === 'production',
-	},
-})
+type SessionStorage = ReturnType<
+	typeof createCookieSessionStorage<Record<string, any>>
+>
+let storage: SessionStorage | undefined
 
-// we have to do this because every time you commit the session you overwrite it
-// so we store the expiration time in the cookie and reset it every time we commit
-const originalCommitSession = authSessionStorage.commitSession
-
-Object.defineProperty(authSessionStorage, 'commitSession', {
-	value: async function commitSession(
-		...args: Parameters<typeof originalCommitSession>
-	) {
+function getStorage() {
+	if (storage) return storage
+	storage = createCookieSessionStorage<Record<string, any>>({
+		cookie: {
+			name: getCookieName('en_session'),
+			sameSite: 'lax',
+			path: '/',
+			httpOnly: true,
+			secrets: (process.env.SESSION_SECRET ?? '').split(',').filter(Boolean),
+			secure: process.env.NODE_ENV === 'production',
+		},
+	})
+	const commitSession = storage.commitSession.bind(storage)
+	storage.commitSession = async (...args) => {
 		const [session, options] = args
-		if (options?.expires) {
-			session.set('expires', options.expires)
-		}
+		if (options?.expires) session.set('expires', options.expires)
 		if (options?.maxAge) {
 			session.set('expires', new Date(Date.now() + options.maxAge * 1000))
 		}
 		const expires = session.has('expires')
 			? new Date(session.get('expires'))
 			: undefined
-		const setCookieHeader = await originalCommitSession(session, {
-			...options,
-			expires,
-		})
-		return setCookieHeader
+		return commitSession(session, { ...options, expires })
+	}
+	return storage
+}
+
+export const authSessionStorage = new Proxy({} as SessionStorage, {
+	get(_target, property) {
+		const value = Reflect.get(getStorage(), property)
+		return typeof value === 'function' ? value.bind(getStorage()) : value
 	},
 })

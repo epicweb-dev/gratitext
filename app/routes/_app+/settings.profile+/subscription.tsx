@@ -13,6 +13,12 @@ import { db } from '#app/utils/db.server.ts'
 import { cn } from '#app/utils/misc.tsx'
 import { getCustomerProducts } from '#app/utils/stripe.server.ts'
 
+function requiredConfig(name: string) {
+	const value = process.env[name]
+	if (!value) throw new Error(`${name} is required to manage subscriptions.`)
+	return value
+}
+
 export const handle: SEOHandle = {
 	getSitemapEntries: () => null,
 }
@@ -36,8 +42,8 @@ export async function loader({ request }: { request: Request }) {
 					dateStyle: 'full',
 				})
 			: null,
-		basicPaymentUrl: process.env.STRIPE_BASIC_PAYMENT_LINK,
-		premiumPaymentUrl: process.env.STRIPE_PREMIUM_PAYMENT_LINK,
+		basicPaymentUrl: requiredConfig('STRIPE_BASIC_PAYMENT_LINK'),
+		premiumPaymentUrl: requiredConfig('STRIPE_PREMIUM_PAYMENT_LINK'),
 	})
 }
 

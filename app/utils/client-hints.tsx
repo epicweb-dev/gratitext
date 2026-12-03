@@ -11,20 +11,26 @@ import * as React from 'react'
 import { useRevalidator } from 'react-router'
 import { useRequestInfo } from './request-info.ts'
 
-const hintsUtils = getHintUtils({
-	theme: colorSchemeHint,
-	timeZone: {
-		cookieName: 'CH-time-zone',
+function createHintsUtils(cookiePrefix = '') {
+	return getHintUtils({
+		theme: {
+			...colorSchemeHint,
+			cookieName: `${cookiePrefix}${colorSchemeHint.cookieName}`,
+		},
+		timeZone: {
+		cookieName: `${cookiePrefix}CH-time-zone`,
 		getValueCode: 'Intl.DateTimeFormat().resolvedOptions().timeZone',
 		fallback: null,
 		transform(value: string) {
 			return value || null
 		},
-	},
-	// add other hints here
-})
+		},
+	})
+}
 
-export const { getHints } = hintsUtils
+export function getHints(request: Request) {
+	return createHintsUtils(process.env.KODY_COOKIE_PREFIX ?? '').getHints(request)
+}
 
 /**
  * @returns an object with the client hints and their values
@@ -39,7 +45,13 @@ export function useHints() {
  * if they are not set then reloads the page if any cookie was set to an
  * inaccurate value.
  */
-export function ClientHintCheck({ nonce }: { nonce: string }) {
+export function ClientHintCheck({
+	nonce,
+	cookiePrefix = '',
+}: {
+	nonce: string
+	cookiePrefix?: string
+}) {
 	const { revalidate } = useRevalidator()
 	React.useEffect(
 		() => subscribeToSchemeChange(() => revalidate()),
@@ -50,7 +62,7 @@ export function ClientHintCheck({ nonce }: { nonce: string }) {
 		<script
 			nonce={nonce}
 			dangerouslySetInnerHTML={{
-				__html: hintsUtils.getClientHintCheckScript(),
+				__html: createHintsUtils(cookiePrefix).getClientHintCheckScript(),
 			}}
 		/>
 	)
