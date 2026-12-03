@@ -81,4 +81,8 @@ await writeFile(
 	path.join(dist, 'package.json'),
 	`${JSON.stringify(packageManifest, null, 2)}\n`,
 )
+await writeFile(
+	path.join(dist, '.kodyignore'),
+	'**/*.map\nassets/.vite/manifest.json\n',
+)
 console.log(`Built self-contained Kody package at ${dist}`)

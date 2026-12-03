@@ -1,7 +1,12 @@
 import path from 'node:path'
 import { type Plugin } from 'vite'
 
-const stubbed = ['cache.server.ts', 'litefs.server.ts', 'cron-runner.server.ts']
+const stubbed = [
+	'cache.server.ts',
+	'litefs.server.ts',
+	'cron-runner.server.ts',
+	'monitoring.client.tsx',
+]
 const stubDir = path.join(import.meta.dirname, 'stubs')
 const kodyStorage = path.join(import.meta.dirname, 'storage.ts')
 const kodyCredentialFetch = path.join(import.meta.dirname, 'credential-fetch.ts')
@@ -12,8 +17,11 @@ export function kodyStubs(): Plugin {
 		enforce: 'pre',
 		async resolveId(source, importer, options) {
 			if (!importer || importer.startsWith(stubDir)) return null
-			if (source === '@sentry/react-router' && this.environment.name === 'ssr') {
-				return path.join(stubDir, 'sentry.ts')
+			if (source === '@sentry/react-router') {
+				return path.join(
+					stubDir,
+					this.environment.name === 'ssr' ? 'sentry.ts' : 'sentry.client.ts',
+				)
 			}
 			const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
 			if (!resolved) return null
