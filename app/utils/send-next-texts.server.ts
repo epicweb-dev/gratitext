@@ -1,14 +1,21 @@
-import { getScheduleWindow } from './cron.server.ts'
 import { getRecipientsForCron } from './cron-query.server.ts'
+import { getScheduleWindow } from './cron.server.ts'
 import { db } from './db.server.ts'
 import {
 	NEXT_SCHEDULE_SENTINEL_DATE,
 	PREV_SCHEDULE_SENTINEL_DATE,
 } from './schedule-constants.server.ts'
-import { sendText, sendTextToRecipient } from './text.server.ts'
+import { reconcilePendingClaims } from './send-claims.server.ts'
+import { isSmsLive, logSmsDryRun } from './sms-guard.server.ts'
+import {
+	sendReminderToRecipient,
+	sendTextToRecipient,
+} from './text.server.ts'
 
 export async function sendNextTexts() {
+	const reconciledRecipientIds = await reconcilePendingClaims()
 	const now = new Date()
+	const smsLive = isSmsLive()
 	const reminderWindowMs = 1000 * 60 * 30
 	const reminderCutoff = new Date(now.getTime() + reminderWindowMs)
 
@@ -33,6 +40,7 @@ export async function sendNextTexts() {
 	let dueSentCount = 0
 	let reminderSentCount = 0
 	for (const recipient of formattedRecipients) {
+		if (reconciledRecipientIds.has(recipient.id)) continue
 		let scheduleWindow: {
 			prevScheduledAt: Date
 			nextScheduledAt: Date
@@ -61,15 +69,17 @@ export async function sendNextTexts() {
 					error instanceof Error ? error.message : error,
 				)
 				// Update with sentinel dates to prevent repeated processing
-				await db
-					.updateTable('Recipient')
-					.set({
-						prevScheduledAt: PREV_SCHEDULE_SENTINEL_DATE,
-						nextScheduledAt: NEXT_SCHEDULE_SENTINEL_DATE,
-						updatedAt: new Date(),
-					})
-					.where('id', '=', recipient.id)
-					.execute()
+				if (smsLive) {
+					await db
+						.updateTable('Recipient')
+						.set({
+							prevScheduledAt: PREV_SCHEDULE_SENTINEL_DATE,
+							nextScheduledAt: NEXT_SCHEDULE_SENTINEL_DATE,
+							updatedAt: new Date(),
+						})
+						.where('id', '=', recipient.id)
+						.execute()
+				}
 				continue
 			}
 		}
@@ -81,7 +91,7 @@ export async function sendNextTexts() {
 			recipient.prevScheduledAt.getTime() !== prevScheduledAt.getTime() ||
 			recipient.nextScheduledAt.getTime() !== nextScheduledAt.getTime()
 
-		if (shouldUpdateSchedule) {
+		if (smsLive && shouldUpdateSchedule) {
 			await db
 				.updateTable('Recipient')
 				.set({ prevScheduledAt, nextScheduledAt, updatedAt: new Date() })
@@ -108,37 +118,48 @@ export async function sendNextTexts() {
 			.orderBy('order')
 			.executeTakeFirst()
 
-		if (!nextMessage && remind) {
-			const reminderResult = await sendText({
-				to: recipient.user.phoneNumber,
-				// TODO: don't hardcode the domain somehow...
-				message: `Hello ${recipient.user.name}, you forgot to set up a message for ${recipient.name} and the sending time is coming up.\n\nAdd a thoughtful personal message here: https://www.gratitext.app/recipients/${recipient.id}`,
-			})
-			if (reminderResult.status === 'success') {
-				const remindedAt = new Date()
-				await db
-					.updateTable('Recipient')
-					.set({ lastRemindedAt: remindedAt, updatedAt: remindedAt })
-					.where('id', '=', recipient.id)
-					.execute()
-				reminderSentCount++
-			}
-		}
-
-		// if the message was last updated after the previous time to send then it's
-		// overdue and we don't send it automatically
 		const overDueTimeMs = now.getTime() - prevScheduledAt.getTime()
 		const tooLongOverdue = overDueTimeMs > 1000 * 60 * 10
 		const nextMessageWasReady = nextMessage
 			? nextMessage.updatedAt < prevScheduledAt
 			: false
+		const shouldSendDueText = Boolean(
+			nextMessage && due && nextMessageWasReady && !tooLongOverdue,
+		)
 
-		if (nextMessage && due && nextMessageWasReady && !tooLongOverdue) {
-			await sendTextToRecipient({
+		if (!smsLive) {
+			if (!nextMessage && remind) {
+				logSmsDryRun({ recipientId: recipient.id })
+			}
+			if (shouldSendDueText && nextMessage) {
+				logSmsDryRun({
+					recipientId: recipient.id,
+					messageId: nextMessage.id,
+				})
+			}
+			continue
+		}
+
+		if (!nextMessage && remind) {
+			const reminderResult = await sendReminderToRecipient({
+				recipientId: recipient.id,
+				scheduledAt: nextScheduledAt,
+				to: recipient.user.phoneNumber,
+				// TODO: don't hardcode the domain somehow...
+				message: `Hello ${recipient.user.name}, you forgot to set up a message for ${recipient.name} and the sending time is coming up.\n\nAdd a thoughtful personal message here: https://www.gratitext.app/recipients/${recipient.id}`,
+			})
+			if (reminderResult.status === 'success') {
+				reminderSentCount++
+			}
+		}
+
+		if (shouldSendDueText && nextMessage) {
+			const result = await sendTextToRecipient({
 				recipientId: recipient.id,
 				messageId: nextMessage.id,
+				scheduledAt: prevScheduledAt,
 			})
-			dueSentCount++
+			if (result.status === 'success') dueSentCount++
 		}
 	}
 

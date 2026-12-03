@@ -93,6 +93,18 @@ export interface DB {
 		updatedAt: DateTimeColumn
 		recipientId: string
 	}
+	SendClaim: {
+		key: string
+		kind: 'message' | 'reminder'
+		messageId: OptionalStringColumn
+		recipientId: string
+		scheduledAt: DateTimeColumn
+		status: 'pending' | 'sent' | 'failed'
+		twilioSid: OptionalStringColumn
+		error: OptionalStringColumn
+		claimedAt: DateTimeColumn
+		sentAt: OptionalDateTimeColumn
+	}
 	SourceNumber: {
 		id: string
 		phoneNumber: string

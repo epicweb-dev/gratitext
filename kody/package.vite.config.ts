@@ -24,6 +24,7 @@ export default defineConfig({
 	define: {
 		'process.env.NODE_ENV': '"production"',
 		'process.env': 'globalThis.process.env',
+		'process.env.KODY_BUILD': '"true"',
 	},
 	ssr: {
 		target: 'webworker',

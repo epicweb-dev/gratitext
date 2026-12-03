@@ -1,12 +1,19 @@
 import { z } from 'zod'
-import { getScheduleWindow } from './cron.server.ts'
-import { batch, db } from './db.server.ts'
-import {
-	NEXT_SCHEDULE_SENTINEL_DATE,
-	PREV_SCHEDULE_SENTINEL_DATE,
-} from './schedule-constants.server.ts'
-import { getCustomerProducts } from './stripe.server.ts'
 import { fetchTwilio } from './credential-fetch.server.ts'
+import { db } from './db.server.ts'
+import {
+	createMessageSendClaim,
+	createReminderSendClaim,
+	failSendClaim,
+	markMessageClaimSent,
+	markReminderClaimSent,
+} from './send-claims.server.ts'
+import {
+	isSmsLive,
+	logSmsDryRun,
+	smsDisabledResult,
+} from './sms-guard.server.ts'
+import { getCustomerProducts } from './stripe.server.ts'
 
 function requireTwilioSid() {
 	const value = process.env.TWILIO_SID
@@ -44,10 +51,17 @@ const TwilioResponseSchema = z.union([
 export async function sendTextToRecipient({
 	recipientId,
 	messageId,
+	scheduledAt,
 }: {
 	recipientId: string
 	messageId: string
+	scheduledAt?: Date
 }): ReturnType<typeof sendText> {
+	if (!isSmsLive()) {
+		logSmsDryRun({ recipientId, messageId })
+		return smsDisabledResult
+	}
+
 	const recipient = await db
 		.selectFrom('Recipient')
 		.innerJoin('User', 'User.id', 'Recipient.userId')
@@ -56,6 +70,7 @@ export async function sendTextToRecipient({
 			'Recipient.verified',
 			'Recipient.scheduleCron',
 			'Recipient.timeZone',
+			'Recipient.prevScheduledAt',
 			'User.id as userId',
 			'User.stripeId',
 		])
@@ -66,6 +81,18 @@ export async function sendTextToRecipient({
 	}
 	if (!recipient.verified) {
 		return { status: 'error', error: 'Recipient not verified' }
+	}
+	const message = await db
+		.selectFrom('Message')
+		.select(['content', 'sentAt'])
+		.where('id', '=', messageId)
+		.where('recipientId', '=', recipientId)
+		.executeTakeFirst()
+	if (!message) {
+		return { status: 'error', error: 'Message not found' }
+	}
+	if (message.sentAt) {
+		return { status: 'error', error: 'Message already sent' }
 	}
 	if (!recipient.stripeId) {
 		return { status: 'error', error: 'User not subscribed' }
@@ -94,89 +121,84 @@ export async function sendTextToRecipient({
 		}
 	}
 
-	const message = await db
-		.selectFrom('Message')
-		.select('content')
-		.where('id', '=', messageId)
-		.executeTakeFirst()
-	if (!message) {
-		return { status: 'error', error: 'Message not found' }
+	const sourceNumber = await getTextSourceNumber(recipient.phoneNumber)
+	if (sourceNumber.status === 'error') return sourceNumber
+
+	const claim = await createMessageSendClaim({
+		messageId,
+		recipientId,
+		scheduledAt:
+			scheduledAt ?? recipient.prevScheduledAt ?? new Date(),
+	})
+	if (!claim) {
+		return { status: 'error', error: 'Message send already claimed' }
 	}
 
-	const result = await sendText({
+	return sendClaimedText({
+		key: claim.key,
+		recipientId,
+		messageId,
 		to: recipient.phoneNumber,
+		from: sourceNumber.phoneNumber,
 		message: message.content,
 	})
-	if (result.status === 'success') {
-		const sentAt = new Date()
-		let scheduleData: { prevScheduledAt: Date; nextScheduledAt: Date }
-		try {
-			scheduleData = getScheduleWindow(
-				recipient.scheduleCron,
-				recipient.timeZone,
-				sentAt,
-			)
-		} catch {
-			// Use sentinel dates when schedule can't be computed
-			scheduleData = {
-				prevScheduledAt: PREV_SCHEDULE_SENTINEL_DATE,
-				nextScheduledAt: NEXT_SCHEDULE_SENTINEL_DATE,
-			}
-		}
+}
 
-		// Update denormalized fields on Recipient for cron query performance.
-		// lastSentAt is equivalent to MAX(Message.sentAt) but stored directly to avoid
-		// slow JOIN + GROUP BY aggregation. See prisma/sql/getrecipientsforcron.sql
-		await batch([
-			db
-				.updateTable('Message')
-				.set({ sentAt, twilioId: result.data.sid, updatedAt: sentAt })
-				.where('id', '=', messageId),
-			db
-				.updateTable('Recipient')
-				.set({
-					lastSentAt: sentAt,
-					prevScheduledAt: scheduleData.prevScheduledAt,
-					nextScheduledAt: scheduleData.nextScheduledAt,
-					updatedAt: sentAt,
-				})
-				.where('id', '=', recipientId),
-		])
+export async function sendReminderToRecipient({
+	recipientId,
+	scheduledAt,
+	to,
+	message,
+}: {
+	recipientId: string
+	scheduledAt: Date
+	to: string
+	message: string
+}): ReturnType<typeof sendText> {
+	if (!isSmsLive()) {
+		logSmsDryRun({ recipientId })
+		return smsDisabledResult
 	}
-	return result
+
+	const sourceNumber = await getTextSourceNumber(to)
+	if (sourceNumber.status === 'error') return sourceNumber
+
+	const claim = await createReminderSendClaim({ recipientId, scheduledAt })
+	if (!claim) {
+		return { status: 'error', error: 'Reminder send already claimed' }
+	}
+
+	return sendClaimedText({
+		key: claim.key,
+		recipientId,
+		messageId: null,
+		to,
+		from: sourceNumber.phoneNumber,
+		message,
+	})
 }
 
 export async function sendText({
 	to,
 	message,
+	recipientId,
+	messageId,
 }: {
 	to: string
 	message: string
+	recipientId?: string
+	messageId?: string
 }): Promise<
 	| { status: 'success'; data: z.infer<typeof TwilioResponseSchema> }
 	| { status: 'error'; error: string }
 > {
-	const optOut = await db
-		.selectFrom('OptOut')
-		.select('id')
-		.where('phoneNumber', '=', to)
-		.executeTakeFirst()
-	if (optOut) {
-		return {
-			status: 'error',
-			error: 'The destination phone number has opted out of all text messages',
-		}
+	if (!isSmsLive()) {
+		logSmsDryRun({ recipientId, messageId })
+		return smsDisabledResult
 	}
 
-	// TODO: maybe we'll have more of these in the future?
-	const sourceNumber = await db
-		.selectFrom('SourceNumber')
-		.select('phoneNumber')
-		.executeTakeFirst()
-
-	if (!sourceNumber) {
-		return { status: 'error', error: 'No source number found' }
-	}
+	const sourceNumber = await getTextSourceNumber(to)
+	if (sourceNumber.status === 'error') return sourceNumber
 
 	const params = new URLSearchParams({
 		To: to,
@@ -208,4 +230,97 @@ export async function sendText({
 	} else {
 		return { status: 'error', error: parsed.error.message }
 	}
+}
+
+async function getTextSourceNumber(to: string) {
+	const optOut = await db
+		.selectFrom('OptOut')
+		.select('id')
+		.where('phoneNumber', '=', to)
+		.executeTakeFirst()
+	if (optOut) {
+		return {
+			status: 'error',
+			error: 'The destination phone number has opted out of all text messages',
+		} as const
+	}
+
+	// TODO: maybe we'll have more of these in the future?
+	const sourceNumber = await db
+		.selectFrom('SourceNumber')
+		.select('phoneNumber')
+		.executeTakeFirst()
+
+	if (!sourceNumber) {
+		return { status: 'error', error: 'No source number found' } as const
+	}
+
+	return { status: 'success', phoneNumber: sourceNumber.phoneNumber } as const
+}
+
+async function sendClaimedText({
+	key,
+	recipientId,
+	messageId,
+	to,
+	from,
+	message,
+}: {
+	key: string
+	recipientId: string
+	messageId: string | null
+	to: string
+	from: string
+	message: string
+}): ReturnType<typeof sendText> {
+	const params = new URLSearchParams({
+		To: to,
+		From: from,
+		Body: message,
+	})
+	const response = await fetchTwilio(
+		`https://api.twilio.com/2010-04-01/Accounts/${requireTwilioSid()}/Messages.json`,
+		{
+			method: 'POST',
+			headers: {
+				'Content-Type': 'application/x-www-form-urlencoded',
+			},
+			body: params.toString(),
+		},
+	)
+	if (response.status >= 400 && response.status < 500) {
+		await failSendClaim(key, `http_${response.status}`)
+		return { status: 'error', error: await response.text() }
+	}
+	if (response.status >= 500 || !response.ok) {
+		console.error('Ambiguous Twilio send response; claim remains pending', {
+			key,
+			recipientId,
+			status: response.status,
+		})
+		return {
+			status: 'error',
+			error: `Twilio returned HTTP ${response.status}; send claim remains pending.`,
+		}
+	}
+	const json = await response.json()
+	const data = TwilioResponseSchema.parse(json)
+	const sentAt = new Date()
+	if (messageId) {
+		await markMessageClaimSent({
+			key,
+			messageId,
+			recipientId,
+			twilioSid: data.sid,
+			sentAt,
+		})
+	} else {
+		await markReminderClaimSent({
+			key,
+			recipientId,
+			twilioSid: data.sid,
+			sentAt,
+		})
+	}
+	return { status: 'success', data }
 }

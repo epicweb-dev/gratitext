@@ -15,6 +15,7 @@ export const TABLES: ReadonlyArray<{ name: string; key: readonly string[] }> = [
 	{ name: 'Verification', key: ['id'] },
 	{ name: 'Recipient', key: ['id'] },
 	{ name: 'Message', key: ['id'] },
+	{ name: 'SendClaim', key: ['key'] },
 	{ name: 'SourceNumber', key: ['id'] },
 	{ name: 'OptOut', key: ['id'] },
 ]
@@ -25,6 +26,8 @@ const DATE_COLUMNS = new Set([
 	'expirationDate',
 	'expiresAt',
 	'sentAt',
+	'scheduledAt',
+	'claimedAt',
 	'prevScheduledAt',
 	'nextScheduledAt',
 	'lastRemindedAt',

@@ -166,6 +166,21 @@ model Message {
   @@index([recipientId, sentAt, id], name: "message_history_by_recipient")
 }
 
+model SendClaim {
+  key         String   @id
+  kind        String
+  messageId   String?  @unique
+  recipientId String
+  scheduledAt DateTime
+  status      String
+  twilioSid   String?
+  error       String?
+  claimedAt   DateTime
+  sentAt      DateTime?
+
+  @@index([status, claimedAt], name: "SendClaim_status_claimedAt_idx")
+}
+
 model SourceNumber {
   id          String @id @default(cuid())
   phoneNumber String

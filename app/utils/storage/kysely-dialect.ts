@@ -17,6 +17,8 @@ const dateColumns = new Set([
 	'expirationDate',
 	'expiresAt',
 	'sentAt',
+	'scheduledAt',
+	'claimedAt',
 	'prevScheduledAt',
 	'nextScheduledAt',
 	'lastRemindedAt',

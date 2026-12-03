@@ -23,7 +23,7 @@ test('Kody migrations omit SQLite PRAGMAs rejected by atomic SQL batches', async
 		const tableResult = await sqlite.sql(
 			`SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (
 				'User', 'Password', 'Session', 'Permission', 'Role', 'Verification',
-				'Recipient', 'Message', 'SourceNumber', 'OptOut',
+				'Recipient', 'Message', 'SendClaim', 'SourceNumber', 'OptOut',
 				'_PermissionToRole', '_RoleToUser', '_kody_migrations'
 			)`,
 		)
@@ -32,7 +32,7 @@ test('Kody migrations omit SQLite PRAGMAs rejected by atomic SQL batches', async
 		)
 
 		expect(applied).toHaveLength(kodyMigrations.length)
-		expect(tableResult.rows).toHaveLength(13)
+		expect(tableResult.rows).toHaveLength(14)
 		expect(Number(migrationResult.rows[0]?.count)).toBe(kodyMigrations.length)
 	} finally {
 		sqlite.close()

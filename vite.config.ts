@@ -13,6 +13,7 @@ export default defineConfig(async (config) => {
 	if (KODY_BUILD && config.isSsrBuild) {
 		define['process.env.NODE_ENV'] = '"production"'
 		define['process.env'] = 'globalThis.process.env'
+		define['process.env.KODY_BUILD'] = '"true"'
 	} else if (process.env.KODY_DEBUG) {
 		define['process.env.NODE_ENV'] = '"development"'
 	}

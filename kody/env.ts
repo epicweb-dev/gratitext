@@ -7,6 +7,7 @@ const configKeys = [
 	'STRIPE_BASIC_PAYMENT_LINK',
 	'STRIPE_PREMIUM_PAYMENT_LINK',
 	'TWILIO_SID',
+	'SMS_LIVE',
 ] as const
 const configTtl = 60_000
 let cachedConfig: Record<string, string> | undefined
