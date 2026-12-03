@@ -1,6 +1,5 @@
 import { getFormProps, getInputProps, useForm } from '@conform-to/react'
 import { getZodConstraint, parseWithZod } from '@conform-to/zod/v4'
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import * as QRCode from 'qrcode'
 import {
 	Form,
@@ -20,6 +19,7 @@ import { isCodeValid } from '#app/routes/_app+/_auth+/verify.server.ts'
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { db } from '#app/utils/db.server.ts'
 import { getDomainUrl, useIsPending } from '#app/utils/misc.tsx'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { getTOTPAuthUri } from '#app/utils/totp.server.ts'
 import { twoFAVerificationType } from './two-factor.tsx'

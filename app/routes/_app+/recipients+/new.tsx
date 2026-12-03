@@ -1,4 +1,3 @@
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import {
 	data as json,
 	type LoaderFunctionArgs,
@@ -8,6 +7,7 @@ import {
 } from 'react-router'
 import { formPageHandle } from '#app/components/form-page.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import { getTimeZoneOptions } from '#app/utils/time-zones.server.ts'
 import { RecipientEditor } from './__editor.tsx'
 import { getReservedDays } from './__reserved-days.ts'

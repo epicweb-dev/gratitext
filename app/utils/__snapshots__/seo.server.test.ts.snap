@@ -1,0 +1,89 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`robots output remains unchanged 1`] = `
+"User-agent: *
+Allow: /
+Sitemap: http://gratitext--kentcdodds.kody.run/sitemap.xml
+"
+`;
+
+exports[`sitemap output remains unchanged 1`] = `
+"<?xml version="1.0" encoding="UTF-8"?>
+  <urlset
+    xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.sitemaps.org/schemas/sitemap/0.9 http://www.sitemaps.org/schemas/sitemap/0.9/sitemap.xsd"
+  >
+    <url>
+    <loc>http://gratitext--kentcdodds.kody.run/*</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//forgot-password</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//login</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//onboarding</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//reset-password</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//signup</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//verify</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//about</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run/</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//privacy</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//support</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//tos</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//recipients</loc>
+    
+    
+    <priority>0.7</priority>
+  </url><url>
+    <loc>http://gratitext--kentcdodds.kody.run//settings/profile/subscription/success</loc>
+    
+    
+    <priority>0.7</priority>
+  </url>
+  </urlset>"
+`;

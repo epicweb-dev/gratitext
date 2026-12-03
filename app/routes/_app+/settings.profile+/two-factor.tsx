@@ -1,6 +1,6 @@
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import { Outlet, useOutletContext } from 'react-router'
 import { type VerificationTypes } from '#app/routes/_app+/_auth+/verify.tsx'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import { type SettingsOutletContext } from './_layout.tsx'
 
 export const handle: SEOHandle = {

@@ -1,4 +1,3 @@
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import {
 	data as json,
 	redirect,
@@ -13,6 +12,7 @@ import { SearchBar } from '#app/components/search-bar.tsx'
 import { db } from '#app/utils/db.server.ts'
 import { cn, useDelayedIsPending } from '#app/utils/misc.tsx'
 import { requireUserWithRole } from '#app/utils/permissions.server.js'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 
 export const handle: SEOHandle = {
 	getSitemapEntries: () => null,

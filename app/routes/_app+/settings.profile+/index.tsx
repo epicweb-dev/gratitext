@@ -1,6 +1,5 @@
 import { parseWithZod } from '@conform-to/zod/v4'
 import { invariantResponse } from '@epic-web/invariant'
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import {
 	data as json,
 	type ActionFunctionArgs,
@@ -9,6 +8,7 @@ import {
 import { requireRecentVerification } from '#app/routes/_app+/_auth+/verify.server.ts'
 import { requireUserId, sessionKey } from '#app/utils/auth.server.ts'
 import { db } from '#app/utils/db.server.ts'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import { authSessionStorage } from '#app/utils/session.server.ts'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { SettingsOverview } from './__overview.tsx'

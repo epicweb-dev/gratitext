@@ -1,6 +1,6 @@
 import { getFormProps, getInputProps, useForm } from '@conform-to/react'
 import { getZodConstraint, parseWithZod } from '@conform-to/zod/v4'
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
+import { createId } from '@paralleldrive/cuid2'
 import {
 	type ActionFunctionArgs,
 	data as json,
@@ -8,7 +8,6 @@ import {
 	useFetcher,
 	useLoaderData,
 } from 'react-router'
-import { createId } from '@paralleldrive/cuid2'
 import { z } from 'zod'
 import { GeneralErrorBoundary } from '#app/components/error-boundary.js'
 import { Field } from '#app/components/forms.js'
@@ -17,6 +16,7 @@ import { StatusButton } from '#app/components/ui/status-button.js'
 import { db } from '#app/utils/db.server.js'
 import { useDoubleCheck } from '#app/utils/misc.js'
 import { requireUserWithRole } from '#app/utils/permissions.server.js'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 
 export const handle: SEOHandle = {
 	getSitemapEntries: () => null,

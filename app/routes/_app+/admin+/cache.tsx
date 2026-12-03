@@ -1,5 +1,4 @@
 import { invariantResponse } from '@epic-web/invariant'
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import {
 	data as json,
 	redirect,
@@ -29,6 +28,7 @@ import {
 } from '#app/utils/litefs.server.ts'
 import { useDebounce, useDoubleCheck } from '#app/utils/misc.tsx'
 import { requireUserWithRole } from '#app/utils/permissions.server.ts'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 
 export const handle: SEOHandle = {
 	getSitemapEntries: () => null,
@@ -103,6 +103,11 @@ export default function CacheAdminRoute() {
 	return (
 		<div className="container">
 			<h1 className="text-h1">Cache Admin</h1>
+			<p>
+				<Link to="/admin/send-claims">
+					View pending SMS send claims older than 10 minutes
+				</Link>
+			</p>
 			<Spacer size="2xs" />
 			<Form
 				method="get"

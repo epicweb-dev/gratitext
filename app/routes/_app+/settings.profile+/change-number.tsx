@@ -1,5 +1,4 @@
 import { parseWithZod } from '@conform-to/zod/v4'
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import {
 	data as json,
 	redirect,
@@ -14,6 +13,7 @@ import {
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { combinePhoneNumber } from '#app/utils/country-codes.ts'
 import { db } from '#app/utils/db.server.ts'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import { sendText } from '#app/utils/text.server.js'
 import { verifySessionStorage } from '#app/utils/verification.server.ts'
 import { ChangeNumberSchema } from './__schemas.ts'

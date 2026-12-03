@@ -1,4 +1,3 @@
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import { data as json, Link, useLoaderData } from 'react-router'
 import {
 	ErrorMessage,
@@ -11,6 +10,7 @@ import { requireUserId } from '#app/utils/auth.server.ts'
 import { getHints } from '#app/utils/client-hints.tsx'
 import { db } from '#app/utils/db.server.ts'
 import { cn } from '#app/utils/misc.tsx'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import { getCustomerProducts } from '#app/utils/stripe.server.ts'
 
 function requiredConfig(name: string) {

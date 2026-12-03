@@ -1,6 +1,6 @@
-import { generateSitemap } from '@nasa-gcn/remix-seo'
 import { type LoaderFunctionArgs } from 'react-router'
 import { getDomainUrl } from '#app/utils/misc.tsx'
+import { generateSitemap } from '#app/utils/seo.server.ts'
 
 type SitemapRoutes = Parameters<typeof generateSitemap>[1]
 

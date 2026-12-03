@@ -1,5 +1,4 @@
 import { invariantResponse } from '@epic-web/invariant'
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import {
 	data as json,
 	type LoaderFunctionArgs,
@@ -8,6 +7,7 @@ import {
 } from 'react-router'
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { db } from '#app/utils/db.server.ts'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import { twoFAVerificationType } from './two-factor.tsx'
 
 /** Settings sit on the beige tint on phones and plain white on desktop. */

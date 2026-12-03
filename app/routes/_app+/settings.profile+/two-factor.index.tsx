@@ -1,4 +1,4 @@
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
+import { createId } from '@paralleldrive/cuid2'
 import {
 	data as json,
 	redirect,
@@ -7,13 +7,13 @@ import {
 	useFetcher,
 	useLoaderData,
 } from 'react-router'
-import { createId } from '@paralleldrive/cuid2'
 import { SettingsCard } from '#app/components/settings-card.tsx'
 import { ButtonLink } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { StatusButton } from '#app/components/ui/status-button.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { db } from '#app/utils/db.server.ts'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import { generateTOTP } from '#app/utils/totp.server.ts'
 import { twoFAVerificationType } from './two-factor.tsx'
 import { twoFAVerifyVerificationType } from './two-factor.verify.tsx'

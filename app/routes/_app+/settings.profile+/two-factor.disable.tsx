@@ -1,4 +1,3 @@
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import {
 	data as json,
 	type ActionFunctionArgs,
@@ -13,6 +12,7 @@ import { requireRecentVerification } from '#app/routes/_app+/_auth+/verify.serve
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { db } from '#app/utils/db.server.ts'
 import { useDoubleCheck } from '#app/utils/misc.tsx'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { twoFAVerificationType } from './two-factor.tsx'
 

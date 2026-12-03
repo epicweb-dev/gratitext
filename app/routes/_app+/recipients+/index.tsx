@@ -1,9 +1,9 @@
-import { type SEOHandle } from '@nasa-gcn/remix-seo'
 import { Link, type MetaFunction, useOutletContext } from 'react-router'
 import { ButtonLink } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { type loader as rootLoader } from '#app/root.tsx'
 import { cn } from '#app/utils/misc.tsx'
+import { type SEOHandle } from '#app/utils/seo.server.ts'
 import {
 	type RecipientsOutletContext,
 	type ScheduleDisplay,
