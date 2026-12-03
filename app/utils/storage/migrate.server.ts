@@ -5,6 +5,10 @@ export type Migration = {
 	sql: string
 }
 
+type MigrateStorageOptions = {
+	omitPragmaStatements?: boolean
+}
+
 const maxBatchEntries = 50
 const checkpointEntries = 1
 const migrationBatchSize = maxBatchEntries - checkpointEntries
@@ -12,6 +16,7 @@ const migrationBatchSize = maxBatchEntries - checkpointEntries
 export async function migrateStorage(
 	storage: SqlStorage,
 	migrations: readonly Migration[],
+	options: MigrateStorageOptions = {},
 ) {
 	await storage.sql(`
 		CREATE TABLE IF NOT EXISTS "_kody_migrations" (
@@ -42,7 +47,10 @@ export async function migrateStorage(
 	const applied: string[] = []
 
 	for (const migration of availableMigrations) {
-		const statements = splitSqlStatements(migration.sql)
+		const statements = splitSqlStatements(migration.sql).filter(
+			(statement) =>
+				!options.omitPragmaStatements || !/^\s*PRAGMA\b/i.test(statement),
+		)
 		const checksum = checksumSql(migration.sql)
 		const state = migrationState.get(migration.name)
 		if (state && state.checksum !== checksum) {
