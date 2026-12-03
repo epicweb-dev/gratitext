@@ -53,6 +53,7 @@ export default defineConfig({
 				'jobs/send-due-texts': resolve(root, 'kody/jobs/send-due-texts.ts'),
 				'webhooks/twilio-sms': resolve(root, 'kody/webhooks/twilio-sms.ts'),
 				migrate: resolve(root, 'kody/migrate.ts'),
+				'data-import': resolve(root, 'kody/data-import.ts'),
 			},
 			external: [/^kody:runtime$/],
 			output: {

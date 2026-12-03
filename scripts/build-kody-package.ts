@@ -37,6 +37,8 @@ for (const entry of Object.keys(sourcePackage.exports)) {
 			? './app.js'
 			: entry === './migrate'
 				? './migrate.js'
+				: entry === './data-import'
+					? './data-import.js'
 				: entry === './webhooks/twilio-sms'
 					? './webhooks/twilio-sms.js'
 					: sourcePackage.exports[entry]!
