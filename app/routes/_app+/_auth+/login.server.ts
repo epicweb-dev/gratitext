@@ -3,7 +3,7 @@ import { redirect } from 'react-router'
 import { safeRedirect } from 'remix-utils/safe-redirect'
 import { twoFAVerificationType } from '#app/routes/_app+/settings.profile+/two-factor.tsx'
 import { getUserId, sessionKey } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { combineResponseInits } from '#app/utils/misc.tsx'
 import { authSessionStorage } from '#app/utils/session.server.ts'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
@@ -28,12 +28,12 @@ export async function handleNewSession(
 	},
 	responseInit?: ResponseInit,
 ) {
-	const verification = await prisma.verification.findUnique({
-		select: { id: true },
-		where: {
-			target_type: { target: session.userId, type: twoFAVerificationType },
-		},
-	})
+	const verification = await db
+		.selectFrom('Verification')
+		.select('id')
+		.where('target', '=', session.userId)
+		.where('type', '=', twoFAVerificationType)
+		.executeTakeFirst()
 	const userHasTwoFactor = Boolean(verification)
 
 	if (userHasTwoFactor) {
@@ -102,10 +102,11 @@ export async function handleVerification({
 
 	const unverifiedSessionId = verifySession.get(unverifiedSessionIdKey)
 	if (unverifiedSessionId) {
-		const session = await prisma.session.findUnique({
-			select: { expirationDate: true },
-			where: { id: unverifiedSessionId },
-		})
+		const session = await db
+			.selectFrom('Session')
+			.select('expirationDate')
+			.where('id', '=', unverifiedSessionId)
+			.executeTakeFirst()
 		if (!session) {
 			throw await redirectWithToast('/login', {
 				type: 'error',
@@ -147,10 +148,12 @@ export async function shouldRequestTwoFA(request: Request) {
 	const userId = await getUserId(request)
 	if (!userId) return false
 	// if it's over two hours since they last verified, we should request 2FA again
-	const userHasTwoFA = await prisma.verification.findUnique({
-		select: { id: true },
-		where: { target_type: { target: userId, type: twoFAVerificationType } },
-	})
+	const userHasTwoFA = await db
+		.selectFrom('Verification')
+		.select('id')
+		.where('target', '=', userId)
+		.where('type', '=', twoFAVerificationType)
+		.executeTakeFirst()
 	if (!userHasTwoFA) return false
 	const verifiedTime = authSession.get(verifiedTimeKey) ?? new Date(0)
 	const twoHours = 1000 * 60 * 2

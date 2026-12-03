@@ -9,7 +9,7 @@ import { Button } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { getHints } from '#app/utils/client-hints.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { cn } from '#app/utils/misc.tsx'
 import { getCustomerProducts } from '#app/utils/stripe.server.ts'
 
@@ -19,10 +19,11 @@ export const handle: SEOHandle = {
 
 export async function loader({ request }: { request: Request }) {
 	const userId = await requireUserId(request)
-	const user = await prisma.user.findUniqueOrThrow({
-		where: { id: userId },
-		select: { stripeId: true },
-	})
+	const user = await db
+		.selectFrom('User')
+		.select('stripeId')
+		.where('id', '=', userId)
+		.executeTakeFirstOrThrow()
 	const productsData = user.stripeId
 		? await getCustomerProducts(user.stripeId)
 		: { products: [], cancelAt: null }

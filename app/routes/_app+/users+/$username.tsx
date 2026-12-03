@@ -11,20 +11,14 @@ import {
 import UserProfile, {
 	type UserProfileLoaderData,
 } from '#app/components/user-profile.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 
 export async function loader({ params }: LoaderFunctionArgs) {
-	const user = await prisma.user.findFirst({
-		select: {
-			id: true,
-			name: true,
-			username: true,
-			createdAt: true,
-		},
-		where: {
-			username: params.username,
-		},
-	})
+	const user = await db
+		.selectFrom('User')
+		.select(['id', 'name', 'username', 'createdAt'])
+		.where('username', '=', params.username ?? '')
+		.executeTakeFirst()
 
 	invariantResponse(user, 'User not found', { status: 404 })
 

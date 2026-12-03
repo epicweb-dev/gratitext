@@ -7,12 +7,13 @@ import {
 	useFetcher,
 	useLoaderData,
 } from 'react-router'
+import { createId } from '@paralleldrive/cuid2'
 import { SettingsCard } from '#app/components/settings-card.tsx'
 import { ButtonLink } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { StatusButton } from '#app/components/ui/status-button.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { generateTOTP } from '#app/utils/totp.server.ts'
 import { twoFAVerificationType } from './two-factor.tsx'
 import { twoFAVerifyVerificationType } from './two-factor.verify.tsx'
@@ -23,28 +24,37 @@ export const handle: SEOHandle = {
 
 export async function loader({ request }: LoaderFunctionArgs) {
 	const userId = await requireUserId(request)
-	const verification = await prisma.verification.findUnique({
-		where: { target_type: { type: twoFAVerificationType, target: userId } },
-		select: { id: true },
-	})
+	const verification = await db
+		.selectFrom('Verification')
+		.select('id')
+		.where('target', '=', userId)
+		.where('type', '=', twoFAVerificationType)
+		.executeTakeFirst()
 	return json({ is2FAEnabled: Boolean(verification) })
 }
 
 export async function action({ request }: ActionFunctionArgs) {
 	const userId = await requireUserId(request)
 	const { otp: _otp, ...config } = await generateTOTP()
+	const now = new Date()
 	const verificationData = {
 		...config,
 		type: twoFAVerifyVerificationType,
 		target: userId,
 	}
-	await prisma.verification.upsert({
-		where: {
-			target_type: { target: userId, type: twoFAVerifyVerificationType },
-		},
-		create: verificationData,
-		update: verificationData,
-	})
+	await db
+		.insertInto('Verification')
+		.values({
+			id: createId(),
+			createdAt: now,
+			...verificationData,
+		})
+		.onConflict((conflict) =>
+			conflict
+				.columns(['target', 'type'])
+				.doUpdateSet(verificationData),
+		)
+		.execute()
 	return redirect('/settings/profile/two-factor/verify')
 }
 

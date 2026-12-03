@@ -13,7 +13,7 @@ import {
 } from '#app/routes/_app+/_auth+/verify.server.ts'
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { combinePhoneNumber } from '#app/utils/country-codes.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { sendText } from '#app/utils/text.server.js'
 import { verifySessionStorage } from '#app/utils/verification.server.ts'
 import { ChangeNumberSchema } from './__schemas.ts'
@@ -49,10 +49,11 @@ export async function action({ request }: ActionFunctionArgs) {
 				})
 				return
 			}
-			const existingUser = await prisma.user.findUnique({
-				where: { phoneNumber },
-				select: { id: true },
-			})
+			const existingUser = await db
+				.selectFrom('User')
+				.select('id')
+				.where('phoneNumber', '=', phoneNumber)
+				.executeTakeFirst()
 			if (existingUser) {
 				ctx.addIssue({
 					path: ['phoneNumber'],

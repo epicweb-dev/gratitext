@@ -8,7 +8,7 @@ import {
 } from 'react-router'
 import { requireRecentVerification } from '#app/routes/_app+/_auth+/verify.server.ts'
 import { requireUserId, sessionKey } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { authSessionStorage } from '#app/utils/session.server.ts'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { SettingsOverview } from './__overview.tsx'
@@ -72,11 +72,11 @@ async function updateNameAction({ userId, formData }: ProfileActionArgs) {
 		)
 	}
 
-	await prisma.user.update({
-		select: { id: true },
-		where: { id: userId },
-		data: { name: submission.value.name },
-	})
+	await db
+		.updateTable('User')
+		.set({ name: submission.value.name, updatedAt: new Date() })
+		.where('id', '=', userId)
+		.execute()
 
 	return redirectWithToast('/settings/profile', {
 		type: 'success',
@@ -94,12 +94,11 @@ async function signOutOfSessionsAction({ request, userId }: ProfileActionArgs) {
 		sessionId,
 		'You must be authenticated to sign out of other sessions',
 	)
-	await prisma.session.deleteMany({
-		where: {
-			userId,
-			id: { not: sessionId },
-		},
-	})
+	await db
+		.deleteFrom('Session')
+		.where('userId', '=', userId)
+		.where('id', '!=', sessionId)
+		.execute()
 	return redirectWithToast('/settings/profile', {
 		type: 'success',
 		title: 'Signed Out',
@@ -108,7 +107,7 @@ async function signOutOfSessionsAction({ request, userId }: ProfileActionArgs) {
 }
 
 async function deleteDataAction({ userId }: ProfileActionArgs) {
-	await prisma.user.delete({ where: { id: userId } })
+	await db.deleteFrom('User').where('id', '=', userId).execute()
 	return redirectWithToast('/', {
 		type: 'success',
 		title: 'Data Deleted',

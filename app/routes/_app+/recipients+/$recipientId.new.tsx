@@ -9,13 +9,14 @@ import {
 	Form,
 	useActionData,
 } from 'react-router'
+import { createId } from '@paralleldrive/cuid2'
 import { z } from 'zod'
 import { ErrorList, TextareaField } from '#app/components/forms.js'
 import { ButtonLink } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { StatusButton } from '#app/components/ui/status-button.js'
 import { requireUserId } from '#app/utils/auth.server.js'
-import { prisma } from '#app/utils/db.server.js'
+import { db } from '#app/utils/db.server.js'
 import { useIsPending } from '#app/utils/misc.js'
 import { redirectWithToast } from '#app/utils/toast.server.js'
 
@@ -23,10 +24,11 @@ export async function loader({ request, params }: LoaderFunctionArgs) {
 	await requireUserId(request)
 	const { recipientId } = params
 	invariantResponse(recipientId, 'Invalid recipient', { status: 400 })
-	const recipient = await prisma.recipient.findUnique({
-		where: { id: recipientId },
-		select: { name: true, phoneNumber: true },
-	})
+	const recipient = await db
+		.selectFrom('Recipient')
+		.select(['name', 'phoneNumber'])
+		.where('id', '=', recipientId)
+		.executeTakeFirst()
 	return json({ recipient })
 }
 
@@ -49,19 +51,28 @@ export async function action({ request, params }: ActionFunctionArgs) {
 	}
 
 	const data = submission.value
-	const earliestMessage = await prisma.message.findFirst({
-		where: { recipientId, sentAt: null },
-		select: { order: true },
-		orderBy: { order: 'asc' },
-	})
+	const earliestMessage = await db
+		.selectFrom('Message')
+		.select('order')
+		.where('recipientId', '=', recipientId)
+		.where('sentAt', 'is', null)
+		.orderBy('order')
+		.executeTakeFirst()
 
-	await prisma.message.create({
-		data: {
+	const now = new Date()
+	await db
+		.insertInto('Message')
+		.values({
+			id: createId(),
 			content: data.content,
 			recipientId,
 			order: earliestMessage ? earliestMessage.order / 2 : 10000,
-		},
-	})
+			sentAt: null,
+			twilioId: null,
+			createdAt: now,
+			updatedAt: now,
+		})
+		.execute()
 
 	return redirectWithToast(`/recipients/${recipientId}`, {
 		type: 'success',

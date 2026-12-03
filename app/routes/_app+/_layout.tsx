@@ -26,7 +26,7 @@ import { Icon } from '#app/components/ui/icon.tsx'
 import { Wordmark } from '#app/components/wordmark.tsx'
 import { ThemeSwitch, useTheme } from '#app/routes/resources+/theme-switch.tsx'
 import { getUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { useFocusTrap } from '#app/utils/focus-trap.ts'
 import { cn } from '#app/utils/misc.tsx'
 import {
@@ -50,10 +50,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
 	const timings = makeTimings('app layout loader')
 	const userId = await getUserId(request)
 	const user = userId
-		? await prisma.user.findUnique({
-				select: { stripeId: true },
-				where: { id: userId },
-			})
+		? await db
+				.selectFrom('User')
+				.select('stripeId')
+				.where('id', '=', userId)
+				.executeTakeFirst()
 		: null
 
 	return json(

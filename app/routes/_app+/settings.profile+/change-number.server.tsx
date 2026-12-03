@@ -4,7 +4,7 @@ import {
 	requireRecentVerification,
 	type VerifyFunctionArgs,
 } from '#app/routes/_app+/_auth+/verify.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { sendText } from '#app/utils/text.server.js'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { verifySessionStorage } from '#app/utils/verification.server.ts'
@@ -36,15 +36,17 @@ export async function handleVerification({
 			{ status: 400 },
 		)
 	}
-	const preUpdateUser = await prisma.user.findFirstOrThrow({
-		select: { phoneNumber: true },
-		where: { id: submission.value.target },
-	})
-	const user = await prisma.user.update({
-		where: { id: submission.value.target },
-		select: { id: true, phoneNumber: true, username: true },
-		data: { phoneNumber: newPhoneNumber },
-	})
+	const preUpdateUser = await db
+		.selectFrom('User')
+		.select('phoneNumber')
+		.where('id', '=', submission.value.target)
+		.executeTakeFirstOrThrow()
+	const user = await db
+		.updateTable('User')
+		.set({ phoneNumber: newPhoneNumber, updatedAt: new Date() })
+		.where('id', '=', submission.value.target)
+		.returning(['id', 'phoneNumber', 'username'])
+		.executeTakeFirstOrThrow()
 
 	void sendText({
 		to: preUpdateUser.phoneNumber,

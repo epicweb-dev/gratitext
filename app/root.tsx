@@ -22,7 +22,7 @@ import { useTheme } from './routes/resources+/theme-switch.tsx'
 import tailwindStyleSheetUrl from './styles/tailwind.css?url'
 import { getUserId, logout } from './utils/auth.server.ts'
 import { ClientHintCheck, getHints } from './utils/client-hints.tsx'
-import { prisma } from './utils/db.server.ts'
+import { db } from './utils/db.server.ts'
 import { getEnv } from './utils/env.server.ts'
 import { honeypot } from './utils/honeypot.server.ts'
 import { combineHeaders, getDomainUrl } from './utils/misc.tsx'
@@ -74,28 +74,59 @@ export async function loader({ request }: LoaderFunctionArgs) {
 
 	const user = userId
 		? await time(
-				() =>
-					prisma.user.findUniqueOrThrow({
-						select: {
-							id: true,
-							name: true,
-							username: true,
-							stripeId: true,
-							roles: {
-								select: {
-									name: true,
-									permissions: {
-										select: {
-											action: true,
-											entity: true,
-											access: true,
-										},
-									},
-								},
-							},
-						},
-						where: { id: userId },
-					}),
+				async () => {
+					const [user, rolePermissions] = await Promise.all([
+						db
+							.selectFrom('User')
+							.select(['id', 'name', 'username', 'stripeId'])
+							.where('id', '=', userId)
+							.executeTakeFirstOrThrow(),
+						db
+							.selectFrom('Role')
+							.innerJoin('_RoleToUser', '_RoleToUser.A', 'Role.id')
+							.leftJoin('_PermissionToRole', '_PermissionToRole.B', 'Role.id')
+							.leftJoin(
+								'Permission',
+								'Permission.id',
+								'_PermissionToRole.A',
+							)
+							.select([
+								'Role.id as roleId',
+								'Role.name as roleName',
+								'Permission.action as action',
+								'Permission.entity as entity',
+								'Permission.access as access',
+							])
+							.where('_RoleToUser.B', '=', userId)
+							.execute(),
+					])
+					const roles = new Map<
+						string,
+						{
+							name: string
+							permissions: Array<{
+								action: string
+								entity: string
+								access: string
+							}>
+						}
+					>()
+					for (const row of rolePermissions) {
+						const role = roles.get(row.roleId) ?? {
+							name: row.roleName,
+							permissions: [],
+						}
+						if (row.action && row.entity && row.access) {
+							role.permissions.push({
+								action: row.action,
+								entity: row.entity,
+								access: row.access,
+							})
+						}
+						roles.set(row.roleId, role)
+					}
+					return { ...user, roles: [...roles.values()] }
+				},
 				{ timings, type: 'find user', desc: 'find user in root' },
 			)
 		: null

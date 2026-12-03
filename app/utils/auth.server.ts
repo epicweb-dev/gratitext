@@ -1,13 +1,15 @@
+import { createId } from '@paralleldrive/cuid2'
 import bcrypt from 'bcryptjs'
+import type { Selectable } from 'kysely'
 import { redirect } from 'react-router'
 import { safeRedirect } from 'remix-utils/safe-redirect'
-import {
-	type Password,
-	type User,
-} from '#app/utils/prisma-generated.server/client.ts'
-import { prisma } from './db.server.ts'
+import { batch, db } from './db.server.ts'
 import { combineHeaders } from './misc.tsx'
+import type { DB } from './storage/schema.ts'
 import { authSessionStorage } from './session.server.ts'
+
+type User = Selectable<DB['User']>
+type Password = Selectable<DB['Password']>
 
 // Session expiration constants
 export const SESSION_IDLE_TIMEOUT = 1000 * 60 * 60 * 24 * 14 // 14 days
@@ -67,15 +69,11 @@ export async function getUserId(request: Request) {
 		const sessionId = authSession.get(sessionKey)
 		if (!sessionId) return null
 
-		const session = await prisma.session.findUnique({
-			select: {
-				id: true,
-				expirationDate: true,
-				createdAt: true,
-				userId: true,
-			},
-			where: { id: sessionId },
-		})
+		const session = await db
+			.selectFrom('Session')
+			.select(['id', 'expirationDate', 'createdAt', 'userId'])
+			.where('id', '=', sessionId)
+			.executeTakeFirst()
 
 		if (!session) {
 			throw redirect('/', {
@@ -86,8 +84,10 @@ export async function getUserId(request: Request) {
 		}
 
 		if (session.expirationDate <= new Date()) {
-			void prisma.session
-				.deleteMany({ where: { id: sessionId } })
+			void db
+				.deleteFrom('Session')
+				.where('id', '=', sessionId)
+				.execute()
 				.catch(() => {})
 			throw redirect('/', {
 				headers: {
@@ -109,8 +109,10 @@ export async function getUserId(request: Request) {
 		if (hasReachedMaxLifetime) {
 			// Session has reached absolute max lifetime, force logout
 			// Use deleteMany to handle concurrent deletions gracefully
-			void prisma.session
-				.deleteMany({ where: { id: sessionId } })
+			void db
+				.deleteFrom('Session')
+				.where('id', '=', sessionId)
+				.execute()
 				.catch(() => {})
 			throw redirect('/', {
 				headers: {
@@ -122,25 +124,27 @@ export async function getUserId(request: Request) {
 		if (needsRenewal) {
 			// Create new session with rotated ID and extended expiration
 			// Pass the original creation time to enforce absolute maximum lifetime
-			const newSession = await prisma.session.create({
-				data: {
-					expirationDate: getSessionExpirationDate({
-						isRenewal: true,
-						originalCreatedAt: session.createdAt,
-					}),
-					userId: session.userId,
-					// Preserve the original creation time to enforce absolute maximum lifetime
-					createdAt: session.createdAt,
-				},
-			})
+			const newSession = {
+				id: createId(),
+				expirationDate: getSessionExpirationDate({
+					isRenewal: true,
+					originalCreatedAt: session.createdAt,
+				}),
+				createdAt: session.createdAt,
+				updatedAt: new Date(),
+				userId: session.userId,
+			}
+			await db.insertInto('Session').values(newSession).execute()
 
 			// Update the session in the cookie
 			authSession.set(sessionKey, newSession.id)
 
 			// Delete the old session
 			// Use deleteMany to handle concurrent deletions gracefully
-			void prisma.session
-				.deleteMany({ where: { id: sessionId } })
+			void db
+				.deleteFrom('Session')
+				.where('id', '=', sessionId)
+				.execute()
 				.catch(() => {})
 
 			// Store the new session info in WeakMap for entry.server.tsx to handle
@@ -211,29 +215,32 @@ export async function login({
 		}
 	}
 	const phoneCandidateList = [...phoneCandidates].filter(Boolean)
-	const user = await prisma.user.findFirst({
-		where: {
-			OR: [
-				{ username: normalizedIdentifier.toLowerCase() },
+	const user = await db
+		.selectFrom('User')
+		.innerJoin('Password', 'Password.userId', 'User.id')
+		.select(['User.id', 'Password.hash'])
+		.where((eb) =>
+			eb.or([
+				eb('User.username', '=', normalizedIdentifier.toLowerCase()),
 				...(phoneCandidateList.length
-					? [{ phoneNumber: { in: phoneCandidateList } }]
+					? [eb('User.phoneNumber', 'in', phoneCandidateList)]
 					: []),
-			],
-		},
-		select: { id: true, password: { select: { hash: true } } },
-	})
-	if (!user?.password) return null
+			]),
+		)
+		.executeTakeFirst()
+	if (!user) return null
 
-	const isValid = await bcrypt.compare(password, user.password.hash)
+	const isValid = await bcrypt.compare(password, user.hash)
 	if (!isValid) return null
 
-	const session = await prisma.session.create({
-		select: { id: true, expirationDate: true, userId: true },
-		data: {
-			expirationDate: getSessionExpirationDate({ isRenewal: false }),
-			userId: user.id,
-		},
-	})
+	const session = {
+		id: createId(),
+		expirationDate: getSessionExpirationDate({ isRenewal: false }),
+		createdAt: new Date(),
+		updatedAt: new Date(),
+		userId: user.id,
+	}
+	await db.insertInto('Session').values(session).execute()
 	return session
 }
 
@@ -245,16 +252,16 @@ export async function resetUserPassword({
 	password: string
 }) {
 	const hashedPassword = await getPasswordHash(password)
-	return prisma.user.update({
-		where: { username },
-		data: {
-			password: {
-				update: {
-					hash: hashedPassword,
-				},
-			},
-		},
-	})
+	const result = await db
+		.updateTable('Password')
+		.set({ hash: hashedPassword })
+		.where(
+			'userId',
+			'in',
+			db.selectFrom('User').select('id').where('username', '=', username),
+		)
+		.executeTakeFirst()
+	if (!result.numUpdatedRows) throw new Error('User password not found')
 }
 
 export async function signup({
@@ -270,26 +277,35 @@ export async function signup({
 }) {
 	const hashedPassword = await getPasswordHash(password)
 
-	const session = await prisma.session.create({
-		data: {
-			expirationDate: getSessionExpirationDate({ isRenewal: false }),
-			user: {
-				create: {
-					phoneNumber: phoneNumber,
-					username: username.toLowerCase(),
-					name,
-					roles: { connect: { name: 'user' } },
-					password: {
-						create: {
-							hash: hashedPassword,
-						},
-					},
-				},
-			},
-		},
-		select: { id: true, expirationDate: true },
-	})
-
+	const role = await db
+		.selectFrom('Role')
+		.select('id')
+		.where('name', '=', 'user')
+		.executeTakeFirstOrThrow()
+	const now = new Date()
+	const userId = createId()
+	const session = {
+		id: createId(),
+		expirationDate: getSessionExpirationDate({ isRenewal: false }),
+		createdAt: now,
+		updatedAt: now,
+		userId,
+	}
+	await batch([
+		db
+			.insertInto('User')
+			.values({
+				id: userId,
+				phoneNumber,
+				username: username.toLowerCase(),
+				name,
+				createdAt: now,
+				updatedAt: now,
+			}),
+		db.insertInto('Password').values({ hash: hashedPassword, userId }),
+		db.insertInto('_RoleToUser').values({ A: role.id, B: userId }),
+		db.insertInto('Session').values(session),
+	])
 	return session
 }
 
@@ -311,8 +327,11 @@ export async function logout(
 	// and it doesn't do any harm staying in the db anyway.
 	if (sessionId) {
 		// the .catch is important because that's what triggers the query.
-		// learn more about PrismaPromise: https://www.prisma.io/docs/orm/reference/prisma-client-reference#prismapromise-behavior
-		void prisma.session.deleteMany({ where: { id: sessionId } }).catch(() => {})
+		void db
+			.deleteFrom('Session')
+			.where('id', '=', sessionId)
+			.execute()
+			.catch(() => {})
 	}
 	throw redirect(safeRedirect(redirectTo), {
 		...responseInit,
@@ -332,16 +351,19 @@ export async function verifyUserPassword(
 	where: Pick<User, 'username'> | Pick<User, 'id'>,
 	password: Password['hash'],
 ) {
-	const userWithPassword = await prisma.user.findUnique({
-		where,
-		select: { id: true, password: { select: { hash: true } } },
-	})
+	const userWithPassword = await db
+		.selectFrom('User')
+		.innerJoin('Password', 'Password.userId', 'User.id')
+		.select(['User.id', 'Password.hash'])
+		.where((eb) => {
+			if ('id' in where) return eb('User.id', '=', where.id)
+			return eb('User.username', '=', where.username)
+		})
+		.executeTakeFirst()
 
-	if (!userWithPassword || !userWithPassword.password) {
-		return null
-	}
+	if (!userWithPassword) return null
 
-	const isValid = await bcrypt.compare(password, userWithPassword.password.hash)
+	const isValid = await bcrypt.compare(password, userWithPassword.hash)
 
 	if (!isValid) {
 		return null

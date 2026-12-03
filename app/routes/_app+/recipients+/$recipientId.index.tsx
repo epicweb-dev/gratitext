@@ -37,7 +37,7 @@ import { StatusButton } from '#app/components/ui/status-button.js'
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { getHints } from '#app/utils/client-hints.js'
 import { CronParseError, getSendTime } from '#app/utils/cron.server.js'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { formatThreadDate, formatThreadTime } from '#app/utils/format-date.ts'
 import { cn } from '#app/utils/misc.tsx'
 import { getSubscriptionTier } from '#app/utils/stripe.server.ts'
@@ -142,43 +142,46 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 	const startDateFilter = url.searchParams.get('startDate') ?? ''
 	const endDateFilter = url.searchParams.get('endDate') ?? ''
 	const cursor = url.searchParams.get('cursor')
-	const recipient = await prisma.recipient.findUnique({
-		where: { id: params.recipientId },
-		select: {
-			scheduleCron: true,
-			timeZone: true,
-			userId: true,
-			phoneNumber: true,
-			messages: {
-				select: { id: true, content: true, sentAt: true, order: true },
-				orderBy: { order: 'asc' },
-				where: { sentAt: null },
-			},
-		},
-	})
+	const recipient = await db
+		.selectFrom('Recipient')
+		.select(['id', 'scheduleCron', 'timeZone', 'userId', 'phoneNumber'])
+		.where('id', '=', params.recipientId ?? '')
+		.executeTakeFirst()
 
 	if (!recipient || recipient.userId !== userId) {
 		throw new Response('Not found', { status: 404 })
 	}
 
 	const [optOut, user] = await Promise.all([
-		prisma.optOut.findUnique({
-			where: { phoneNumber: recipient.phoneNumber },
-		}),
-		prisma.user.findUniqueOrThrow({
-			where: { id: userId },
-			select: { stripeId: true },
-		}),
+		db
+			.selectFrom('OptOut')
+			.select('id')
+			.where('phoneNumber', '=', recipient.phoneNumber)
+			.executeTakeFirst(),
+		db
+			.selectFrom('User')
+			.select('stripeId')
+			.where('id', '=', userId)
+			.executeTakeFirstOrThrow(),
 	])
 	const subscriptionTier = await getSubscriptionTier(user.stripeId)
 	const dailyLimit = DAILY_SEND_LIMIT[subscriptionTier]
 	const sentInLastDay = dailyLimit
-		? await prisma.message.count({
-				where: {
-					recipient: { userId },
-					sentAt: { gte: new Date(Date.now() - 1000 * 60 * 60 * 23) },
-				},
-			})
+		? Number(
+				(
+					await db
+						.selectFrom('Message')
+						.innerJoin('Recipient', 'Recipient.id', 'Message.recipientId')
+						.select((eb) => eb.fn.countAll<number>().as('count'))
+						.where('Recipient.userId', '=', userId)
+						.where(
+							'Message.sentAt',
+							'>=',
+							new Date(Date.now() - 1000 * 60 * 60 * 23),
+						)
+						.executeTakeFirstOrThrow()
+				).count,
+			)
 		: 0
 	const sendNow: { disabled: boolean; reason: string | null } =
 		subscriptionTier === 'none'
@@ -202,18 +205,39 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 					...(endDate ? { lt: endDate } : {}),
 				}
 			: { not: null }
-	const pastMessageWhere = {
-		recipientId: params.recipientId,
-		sentAt: sentAtFilter,
-		...(searchQuery ? { content: { contains: searchQuery } } : {}),
+	let pastQuery = db
+		.selectFrom('Message')
+		.select(['id', 'content', 'sentAt'])
+		.where('recipientId', '=', params.recipientId ?? '')
+		.where('sentAt', 'is not', null)
+	if (startDate) pastQuery = pastQuery.where('sentAt', '>=', startDate)
+	if (endDate) pastQuery = pastQuery.where('sentAt', '<', endDate)
+	if (searchQuery) {
+		pastQuery = pastQuery.where('content', 'like', `%${searchQuery}%`)
 	}
-	const pastMessages = await prisma.message.findMany({
-		where: pastMessageWhere,
-		select: { id: true, content: true, sentAt: true },
-		orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
-		...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-		take: PAST_MESSAGES_PER_PAGE + 1,
-	})
+	if (cursor) {
+		const cursorMessage = await db
+			.selectFrom('Message')
+			.select(['id', 'sentAt'])
+			.where('id', '=', cursor)
+			.executeTakeFirst()
+		if (cursorMessage?.sentAt) {
+			pastQuery = pastQuery.where((eb) =>
+				eb.or([
+					eb('sentAt', '<', cursorMessage.sentAt!),
+					eb.and([
+						eb('sentAt', '=', cursorMessage.sentAt!),
+						eb('id', '<', cursorMessage.id),
+					]),
+				]),
+			)
+		}
+	}
+	const pastMessages = await pastQuery
+		.orderBy('sentAt', 'desc')
+		.orderBy('id', 'desc')
+		.limit(PAST_MESSAGES_PER_PAGE + 1)
+		.execute()
 	const hasMorePast = pastMessages.length > PAST_MESSAGES_PER_PAGE
 	const pastPageMessages = hasMorePast
 		? pastMessages.slice(0, PAST_MESSAGES_PER_PAGE)
@@ -222,8 +246,9 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 		? pastPageMessages[pastPageMessages.length - 1]?.id
 		: null
 
-	const { userId: _userId, messages, ...recipientProps } = recipient
+	const { userId: _userId, ...recipientProps } = recipient
 	const displayTimeZone = hints.timeZone || recipient.timeZone
+	const messages = await getFutureMessages(params.recipientId ?? '')
 
 	return json({
 		optedOut: Boolean(optOut),
@@ -297,6 +322,28 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 	})
 }
 
+async function getFutureMessages(recipientId: string) {
+	const messages: Array<{
+		id: string
+		content: string
+		sentAt: Date | null
+		order: number
+	}> = []
+	for (let offset = 0; ; offset += 500) {
+		const page = await db
+			.selectFrom('Message')
+			.select(['id', 'content', 'sentAt', 'order'])
+			.where('recipientId', '=', recipientId)
+			.where('sentAt', 'is', null)
+			.orderBy('order')
+			.limit(500)
+			.offset(offset)
+			.execute()
+		messages.push(...page)
+		if (page.length < 500) return messages
+	}
+}
+
 type MessageActionArgs = {
 	request: Request
 	userId: string
@@ -355,10 +402,11 @@ async function sendMessageAction({ formData, userId }: MessageActionArgs) {
 			{ status: submission.status === 'error' ? 400 : 200 },
 		)
 	}
-	const { stripeId } = await prisma.user.findUniqueOrThrow({
-		where: { id: userId },
-		select: { stripeId: true },
-	})
+	const { stripeId } = await db
+		.selectFrom('User')
+		.select('stripeId')
+		.where('id', '=', userId)
+		.executeTakeFirstOrThrow()
 	if (!stripeId) {
 		return json(
 			{
@@ -372,13 +420,13 @@ async function sendMessageAction({ formData, userId }: MessageActionArgs) {
 
 	const data = submission.value
 
-	const message = await prisma.message.findFirst({
-		where: { id: data.id, recipient: { userId } },
-		select: {
-			id: true,
-			recipient: { select: { id: true } },
-		},
-	})
+	const message = await db
+		.selectFrom('Message')
+		.innerJoin('Recipient', 'Recipient.id', 'Message.recipientId')
+		.select(['Message.id', 'Recipient.id as recipientId'])
+		.where('Message.id', '=', data.id)
+		.where('Recipient.userId', '=', userId)
+		.executeTakeFirst()
 	if (!message) {
 		return json({
 			result: submission.reply({ formErrors: ['Message not found'] }),
@@ -387,7 +435,7 @@ async function sendMessageAction({ formData, userId }: MessageActionArgs) {
 
 	const response = await sendTextToRecipient({
 		messageId: message.id,
-		recipientId: message.recipient.id,
+		recipientId: message.recipientId,
 	})
 	if (response.status === 'error') {
 		return json({
@@ -421,7 +469,7 @@ async function deleteMessageAction({ formData }: MessageActionArgs) {
 	}
 
 	const data = submission.value
-	await prisma.message.delete({ where: { id: data.id } })
+	await db.deleteFrom('Message').where('id', '=', data.id).execute()
 	return json({ result: submission.reply() }, { status: 200 })
 }
 
@@ -441,10 +489,11 @@ async function updateMessageContentAction({ formData }: MessageActionArgs) {
 	}
 
 	const data = submission.value
-	await prisma.message.update({
-		where: { id: data.id },
-		data: { content: data.content },
-	})
+	await db
+		.updateTable('Message')
+		.set({ content: data.content, updatedAt: new Date() })
+		.where('id', '=', data.id)
+		.execute()
 	return json({ result: submission.reply() }, { status: 200 })
 }
 
@@ -464,10 +513,11 @@ async function updateMessageOrderAction({ formData }: MessageActionArgs) {
 	}
 
 	const data = submission.value
-	await prisma.message.update({
-		where: { id: data.id },
-		data: { order: data.order },
-	})
+	await db
+		.updateTable('Message')
+		.set({ order: data.order, updatedAt: new Date() })
+		.where('id', '=', data.id)
+		.execute()
 	return json({ result: submission.reply() }, { status: 200 })
 }
 

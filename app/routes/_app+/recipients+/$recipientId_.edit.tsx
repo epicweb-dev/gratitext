@@ -11,7 +11,7 @@ import {
 } from '#app/components/error-boundary.tsx'
 import { formPageHandle } from '#app/components/form-page.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { getTimeZoneOptions } from '#app/utils/time-zones.server.ts'
 import { RecipientEditor } from './__editor.tsx'
 import { getReservedDays } from './__reserved-days.ts'
@@ -23,21 +23,20 @@ export const handle = formPageHandle
 
 export async function loader({ params, request }: LoaderFunctionArgs) {
 	const userId = await requireUserId(request)
-	const recipient = await prisma.recipient.findUnique({
-		select: {
-			id: true,
-			name: true,
-			phoneNumber: true,
-			scheduleCron: true,
-			timeZone: true,
-			verified: true,
-			disabled: true,
-			userId: true,
-		},
-		where: {
-			id: params.recipientId,
-		},
-	})
+	const recipient = await db
+		.selectFrom('Recipient')
+		.select([
+			'id',
+			'name',
+			'phoneNumber',
+			'scheduleCron',
+			'timeZone',
+			'verified',
+			'disabled',
+			'userId',
+		])
+		.where('id', '=', params.recipientId ?? '')
+		.executeTakeFirst()
 	if (!recipient || recipient.userId !== userId) {
 		throw new Response('Not found', { status: 404 })
 	}

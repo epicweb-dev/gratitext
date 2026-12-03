@@ -4,8 +4,8 @@ import {
 	setIntervalAsync,
 } from 'set-interval-async/dynamic'
 import { getScheduleWindow } from './cron.server.ts'
-import { prisma } from './db.server.ts'
-import { getrecipientsforcron } from './prisma-generated.server/sql.ts'
+import { getRecipientsForCron } from './cron-query.server.ts'
+import { db } from './db.server.ts'
 import {
 	NEXT_SCHEDULE_SENTINEL_DATE,
 	PREV_SCHEDULE_SENTINEL_DATE,
@@ -31,24 +31,21 @@ export async function sendNextTexts() {
 	const reminderWindowMs = 1000 * 60 * 30
 	const reminderCutoff = new Date(now.getTime() + reminderWindowMs)
 
-	// Optimized TypedSQL query that:
+	// Optimized SQL query that:
 	// 1. Uses INNER JOIN (we filter by User.stripeId, so LEFT JOIN is unnecessary)
 	// 2. Uses the composite index on (verified, disabled, nextScheduledAt, userId)
 	// 3. Handles both regular scheduled recipients and those with sentinel dates
 	// Note: NEXT_SCHEDULE_SENTINEL_DATE (9999-12-31) will always be > reminderCutoff,
 	// so recipients with invalid schedules won't be included
-	const recipients = await prisma.$queryRawTyped(
-		getrecipientsforcron(reminderCutoff),
+	const formattedRecipients = (await getRecipientsForCron(reminderCutoff)).map(
+		(recipient) => ({
+			...recipient,
+			user: {
+				phoneNumber: recipient.userPhoneNumber,
+				name: recipient.userName,
+			},
+		}),
 	)
-
-	// Transform the raw result to match the expected format
-	const formattedRecipients = recipients.map((r) => ({
-		...r,
-		user: {
-			phoneNumber: r.userPhoneNumber,
-			name: r.userName,
-		},
-	}))
 
 	if (!formattedRecipients.length) return
 
@@ -83,13 +80,15 @@ export async function sendNextTexts() {
 					error instanceof Error ? error.message : error,
 				)
 				// Update with sentinel dates to prevent repeated processing
-				await prisma.recipient.update({
-					where: { id: recipient.id },
-					data: {
+				await db
+					.updateTable('Recipient')
+					.set({
 						prevScheduledAt: PREV_SCHEDULE_SENTINEL_DATE,
 						nextScheduledAt: NEXT_SCHEDULE_SENTINEL_DATE,
-					},
-				})
+						updatedAt: new Date(),
+					})
+					.where('id', '=', recipient.id)
+					.execute()
 				continue
 			}
 		}
@@ -102,13 +101,11 @@ export async function sendNextTexts() {
 			recipient.nextScheduledAt.getTime() !== nextScheduledAt.getTime()
 
 		if (shouldUpdateSchedule) {
-			await prisma.recipient.update({
-				where: { id: recipient.id },
-				data: {
-					prevScheduledAt,
-					nextScheduledAt,
-				},
-			})
+			await db
+				.updateTable('Recipient')
+				.set({ prevScheduledAt, nextScheduledAt, updatedAt: new Date() })
+				.where('id', '=', recipient.id)
+				.execute()
 		}
 
 		const lastSent = new Date(recipient.lastSentAt ?? 0)
@@ -122,11 +119,13 @@ export async function sendNextTexts() {
 
 		if (!due && !remind) continue
 
-		const nextMessage = await prisma.message.findFirst({
-			select: { id: true, updatedAt: true },
-			where: { recipientId: recipient.id, sentAt: null },
-			orderBy: { order: 'asc' },
-		})
+		const nextMessage = await db
+			.selectFrom('Message')
+			.select(['id', 'updatedAt'])
+			.where('recipientId', '=', recipient.id)
+			.where('sentAt', 'is', null)
+			.orderBy('order')
+			.executeTakeFirst()
 
 		if (!nextMessage && remind) {
 			const reminderResult = await sendText({
@@ -135,10 +134,12 @@ export async function sendNextTexts() {
 				message: `Hello ${recipient.user.name}, you forgot to set up a message for ${recipient.name} and the sending time is coming up.\n\nAdd a thoughtful personal message here: https://www.gratitext.app/recipients/${recipient.id}`,
 			})
 			if (reminderResult.status === 'success') {
-				await prisma.recipient.update({
-					where: { id: recipient.id },
-					data: { lastRemindedAt: new Date() },
-				})
+				const remindedAt = new Date()
+				await db
+					.updateTable('Recipient')
+					.set({ lastRemindedAt: remindedAt, updatedAt: remindedAt })
+					.where('id', '=', recipient.id)
+					.execute()
 				reminderSentCount++
 			}
 		}

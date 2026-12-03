@@ -18,7 +18,7 @@ import { SettingsCard } from '#app/components/settings-card.tsx'
 import { StatusButton } from '#app/components/ui/status-button.tsx'
 import { isCodeValid } from '#app/routes/_app+/_auth+/verify.server.ts'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { getDomainUrl, useIsPending } from '#app/utils/misc.tsx'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { getTOTPAuthUri } from '#app/utils/totp.server.ts'
@@ -43,25 +43,20 @@ export const twoFAVerifyVerificationType = '2fa-verify'
 
 export async function loader({ request }: LoaderFunctionArgs) {
 	const userId = await requireUserId(request)
-	const verification = await prisma.verification.findUnique({
-		where: {
-			target_type: { type: twoFAVerifyVerificationType, target: userId },
-		},
-		select: {
-			id: true,
-			algorithm: true,
-			secret: true,
-			period: true,
-			digits: true,
-		},
-	})
+	const verification = await db
+		.selectFrom('Verification')
+		.select(['id', 'algorithm', 'secret', 'period', 'digits'])
+		.where('target', '=', userId)
+		.where('type', '=', twoFAVerifyVerificationType)
+		.executeTakeFirst()
 	if (!verification) {
 		return redirect('/settings/profile/two-factor')
 	}
-	const user = await prisma.user.findUniqueOrThrow({
-		where: { id: userId },
-		select: { phoneNumber: true },
-	})
+	const user = await db
+		.selectFrom('User')
+		.select('phoneNumber')
+		.where('id', '=', userId)
+		.executeTakeFirstOrThrow()
 	const issuer = new URL(getDomainUrl(request)).host
 	const otpUri = await getTOTPAuthUri({
 		...verification,
@@ -106,18 +101,20 @@ export async function action({ request }: ActionFunctionArgs) {
 
 	switch (submission.value.intent) {
 		case 'cancel': {
-			await prisma.verification.deleteMany({
-				where: { type: twoFAVerifyVerificationType, target: userId },
-			})
+			await db
+				.deleteFrom('Verification')
+				.where('type', '=', twoFAVerifyVerificationType)
+				.where('target', '=', userId)
+				.execute()
 			return redirect('/settings/profile/two-factor')
 		}
 		case 'verify': {
-			await prisma.verification.update({
-				where: {
-					target_type: { type: twoFAVerifyVerificationType, target: userId },
-				},
-				data: { type: twoFAVerificationType },
-			})
+			await db
+				.updateTable('Verification')
+				.set({ type: twoFAVerificationType })
+				.where('target', '=', userId)
+				.where('type', '=', twoFAVerifyVerificationType)
+				.execute()
 			return redirectWithToast('/settings/profile/two-factor', {
 				type: 'success',
 				title: 'Enabled',

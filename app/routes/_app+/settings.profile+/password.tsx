@@ -21,7 +21,7 @@ import {
 	requireUserId,
 	verifyUserPassword,
 } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { useIsPending } from '#app/utils/misc.tsx'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { PasswordSchema } from '#app/utils/user-validation.ts'
@@ -85,17 +85,11 @@ export async function action({ request }: ActionFunctionArgs) {
 
 	const { newPassword } = submission.value
 
-	await prisma.user.update({
-		select: { username: true },
-		where: { id: userId },
-		data: {
-			password: {
-				update: {
-					hash: await getPasswordHash(newPassword),
-				},
-			},
-		},
-	})
+	await db
+		.updateTable('Password')
+		.set({ hash: await getPasswordHash(newPassword) })
+		.where('userId', '=', userId)
+		.execute()
 
 	return redirectWithToast(
 		`/settings/profile`,

@@ -10,6 +10,11 @@ import rateLimit, { ipKeyGenerator } from 'express-rate-limit'
 import getPort, { portNumbers } from 'get-port'
 import helmet from 'helmet'
 import morgan from 'morgan'
+import { migrateStorage } from '#app/utils/storage/migrate.server.ts'
+import { loadMigrations } from '#app/utils/storage/load-migrations.server.ts'
+import { sqliteStorage } from '#app/utils/storage/sqlite.server.ts'
+
+await migrateStorage(sqliteStorage, await loadMigrations())
 
 const MODE = process.env.NODE_ENV ?? 'development'
 const IS_PROD = MODE === 'production'

@@ -1,8 +1,8 @@
 // https://www.twilio.com/docs/usage/webhooks/messaging-webhooks#incoming-message-webhook
-import crypto from 'node:crypto'
 import { invariantResponse } from '@epic-web/invariant'
 import { type ActionFunctionArgs } from 'react-router'
-import { prisma } from '#app/utils/db.server.js'
+import { createId } from '@paralleldrive/cuid2'
+import { batch, db } from '#app/utils/db.server.js'
 
 export async function action({ request }: ActionFunctionArgs) {
 	await validateTwilio(request)
@@ -16,20 +16,23 @@ export async function action({ request }: ActionFunctionArgs) {
 			const from = body.get('From')
 			if (!from) break
 
-			const exists = await prisma.optOut.findMany({
-				where: { phoneNumber: from },
-			})
-			if (exists.length) {
-				await prisma.optOut.deleteMany({ where: { phoneNumber: from } })
-			}
-			await prisma.optOut.create({ data: { phoneNumber: from } })
+			const now = new Date()
+			await batch([
+				db.deleteFrom('OptOut').where('phoneNumber', '=', from),
+				db.insertInto('OptOut').values({
+					id: createId(),
+					phoneNumber: from,
+					createdAt: now,
+					updatedAt: now,
+				}),
+			])
 			break
 		}
 		case 'START': {
 			const from = body.get('From')
 			if (!from) break
 
-			await prisma.optOut.deleteMany({ where: { phoneNumber: from } })
+			await db.deleteFrom('OptOut').where('phoneNumber', '=', from).execute()
 			break
 		}
 	}
@@ -64,14 +67,30 @@ async function validateTwilio(request: Request) {
 		.sort(([a], [b]) => a.localeCompare(b))
 		.reduce((acc, [key, value]) => acc + key + value, fullUrl)
 
-	const hmac = crypto.createHmac('sha1', process.env.TWILIO_TOKEN)
-	hmac.update(data, 'utf-8')
-	const expectedSignature = hmac.digest('base64')
-
-	const isValidHeader = crypto.timingSafeEqual(
-		Buffer.from(twilioHeader),
-		Buffer.from(expectedSignature),
+	const key = await crypto.subtle.importKey(
+		'raw',
+		new TextEncoder().encode(process.env.TWILIO_TOKEN),
+		{ name: 'HMAC', hash: 'SHA-1' },
+		false,
+		['sign'],
 	)
+	const signature = await crypto.subtle.sign(
+		'HMAC',
+		key,
+		new TextEncoder().encode(data),
+	)
+	const expectedSignature = btoa(
+		String.fromCharCode(...new Uint8Array(signature)),
+	)
+	const isValidHeader = timingSafeEqual(twilioHeader, expectedSignature)
 
 	invariantResponse(!isValidHeader, 'Invalid Twilio signature')
+}
+
+function timingSafeEqual(left: string, right: string) {
+	let mismatch = left.length ^ right.length
+	for (let index = 0; index < Math.max(left.length, right.length); index++) {
+		mismatch |= (left.charCodeAt(index) || 0) ^ (right.charCodeAt(index) || 0)
+	}
+	return mismatch === 0
 }

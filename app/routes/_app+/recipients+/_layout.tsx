@@ -5,6 +5,7 @@ import {
 	Outlet,
 	useLoaderData,
 } from 'react-router'
+import { CompiledQuery } from 'kysely'
 import {
 	ErrorMessage,
 	GeneralErrorBoundary,
@@ -12,8 +13,7 @@ import {
 import { Button } from '#app/components/ui/button.tsx'
 import { requireUserId } from '#app/utils/auth.server.js'
 import { CronParseError, getScheduleWindow } from '#app/utils/cron.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
-import { getunsentmessagecounts } from '#app/utils/prisma-generated.server/sql.ts'
+import { db } from '#app/utils/db.server.ts'
 import {
 	NEXT_SCHEDULE_SENTINEL_DATE,
 	PREV_SCHEDULE_SENTINEL_DATE,
@@ -50,30 +50,22 @@ export type ScheduleDisplay =
 	| { kind: 'error'; message: string }
 	| { kind: 'weekly'; weekday: string; time: string; timeZoneName: string }
 
+const pageSize = 500
+
 export async function loader({ request }: LoaderFunctionArgs) {
 	const userId = await requireUserId(request)
 
-	const recipients = await prisma.recipient.findMany({
-		select: {
-			id: true,
-			name: true,
-			phoneNumber: true,
-			scheduleCron: true,
-			timeZone: true,
-			disabled: true,
-			prevScheduledAt: true,
-			nextScheduledAt: true,
-		},
-		where: {
-			userId,
-		},
-		orderBy: { id: 'asc' },
-	})
+	const recipients = await getRecipientPages(userId)
 	const recipientIds = recipients.map((recipient) => recipient.id)
 	const messageCounts = recipientIds.length
-		? await prisma.$queryRawTyped(
-				getunsentmessagecounts(JSON.stringify(recipientIds)),
-			)
+		? (
+				await db.executeQuery<{ recipientId: string; unsentCount: number }>(
+					CompiledQuery.raw(
+						'SELECT recipientId, CAST(COUNT(*) AS INTEGER) AS unsentCount FROM Message INDEXED BY message_unsent_by_recipient WHERE sentAt IS NULL AND recipientId IN (SELECT value FROM json_each(?)) GROUP BY recipientId',
+						[JSON.stringify(recipientIds)],
+					),
+				)
+			).rows
 		: []
 	const messageCountByRecipientId = new Map(
 		messageCounts.map((row) => [row.recipientId, Number(row.unsentCount ?? 0)]),
@@ -166,16 +158,18 @@ export async function loader({ request }: LoaderFunctionArgs) {
 		})
 
 	if (scheduleUpdates.length) {
-		await prisma.$transaction(
+		await db.batch(
 			scheduleUpdates.map((update) =>
-				prisma.recipient.update({
-					where: { id: update.id },
-					data: {
+				db
+					.updateTable('Recipient')
+					.set({
 						prevScheduledAt: update.prevScheduledAt,
 						nextScheduledAt: update.nextScheduledAt,
-					},
-				}),
+						updatedAt: now,
+					})
+					.where('id', '=', update.id),
 			),
+			{ atomic: false },
 		)
 	}
 
@@ -195,13 +189,48 @@ export async function loader({ request }: LoaderFunctionArgs) {
 		return { ...rest, scheduleDisplay }
 	})
 
-	const user = await prisma.user.findUniqueOrThrow({
-		where: { id: userId },
-		select: { stripeId: true },
-	})
+	const user = await db
+		.selectFrom('User')
+		.select('stripeId')
+		.where('id', '=', userId)
+		.executeTakeFirstOrThrow()
 	const subscriptionStatus = await getSubscriptionTier(user.stripeId)
 
 	return json({ recipients: recipientsWithDisplay, subscriptionStatus })
+}
+
+async function getRecipientPages(userId: string) {
+	const recipients: Array<{
+		id: string
+		name: string
+		phoneNumber: string
+		scheduleCron: string
+		timeZone: string
+		disabled: boolean
+		prevScheduledAt: Date | null
+		nextScheduledAt: Date | null
+	}> = []
+	for (let offset = 0; ; offset += pageSize) {
+		const page = await db
+			.selectFrom('Recipient')
+			.select([
+				'id',
+				'name',
+				'phoneNumber',
+				'scheduleCron',
+				'timeZone',
+				'disabled',
+				'prevScheduledAt',
+				'nextScheduledAt',
+			])
+			.where('userId', '=', userId)
+			.orderBy('id')
+			.limit(pageSize)
+			.offset(offset)
+			.execute()
+		recipients.push(...page)
+		if (page.length < pageSize) return recipients
+	}
 }
 
 type LoaderData = Awaited<ReturnType<typeof loader>>['data']

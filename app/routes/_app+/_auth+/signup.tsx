@@ -34,7 +34,7 @@ import {
 	OTHER_COUNTRY_CODE,
 	splitPhoneNumber,
 } from '#app/utils/country-codes.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { checkHoneypot } from '#app/utils/honeypot.server.ts'
 import { useIsPending } from '#app/utils/misc.tsx'
 import { sendText } from '#app/utils/text.server.js'
@@ -82,10 +82,11 @@ export async function action({ request }: ActionFunctionArgs) {
 				/\s+/g,
 				'',
 			)
-			const existingUser = await prisma.user.findUnique({
-				where: { phoneNumber: fullPhoneNumber },
-				select: { id: true },
-			})
+			const existingUser = await db
+				.selectFrom('User')
+				.select('id')
+				.where('phoneNumber', '=', fullPhoneNumber)
+				.executeTakeFirst()
 			if (existingUser) {
 				ctx.addIssue({
 					path: ['phoneNumber'],

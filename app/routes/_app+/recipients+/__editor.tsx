@@ -5,6 +5,7 @@ import {
 	useForm,
 } from '@conform-to/react'
 import { getZodConstraint, parseWithZod } from '@conform-to/zod/v4'
+import type { Selectable } from 'kysely'
 import { useState } from 'react'
 import { Form, useActionData, useFetcher } from 'react-router'
 import { z } from 'zod'
@@ -31,7 +32,7 @@ import {
 } from '#app/utils/country-codes.ts'
 import { validateCronString } from '#app/utils/cron.ts'
 import { cn, useDoubleCheck, useIsPending } from '#app/utils/misc.tsx'
-import { type Recipient } from '#app/utils/prisma-generated.server/client.ts'
+import type { DB } from '#app/utils/storage/schema.ts'
 import { type TimeZoneOption } from '#app/utils/time-zones.server.ts'
 import {
 	buildWeeklyCron,
@@ -88,7 +89,7 @@ export function RecipientEditor({
 }: {
 	timeZones: Array<TimeZoneOption>
 	recipient?: Pick<
-		Recipient,
+		Selectable<DB['Recipient']>,
 		| 'id'
 		| 'name'
 		| 'phoneNumber'

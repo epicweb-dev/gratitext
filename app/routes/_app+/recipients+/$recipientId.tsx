@@ -16,7 +16,7 @@ import { ButtonLink } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.js'
 import { SimpleTooltip } from '#app/components/ui/tooltip.js'
 import { requireUserId } from '#app/utils/auth.server.js'
-import { prisma } from '#app/utils/db.server.js'
+import { db } from '#app/utils/db.server.js'
 import { cn } from '#app/utils/misc.tsx'
 import {
 	type RecipientsOutletContext,
@@ -31,24 +31,20 @@ export const handle = { pageTint: 'hero', layout: 'fill' } as const
 
 export async function loader({ params, request }: LoaderFunctionArgs) {
 	const userId = await requireUserId(request)
-	const recipient = await prisma.recipient.findUnique({
-		where: { id: params.recipientId },
-		select: {
-			id: true,
-			userId: true,
-			name: true,
-			phoneNumber: true,
-			verified: true,
-		},
-	})
+	const recipient = await db
+		.selectFrom('Recipient')
+		.select(['id', 'userId', 'name', 'phoneNumber', 'verified'])
+		.where('id', '=', params.recipientId ?? '')
+		.executeTakeFirst()
 
 	if (!recipient || recipient.userId !== userId) {
 		throw new Response('Not found', { status: 404 })
 	}
-	const optedOut = await prisma.optOut.findUnique({
-		where: { phoneNumber: recipient.phoneNumber },
-		select: { id: true },
-	})
+	const optedOut = await db
+		.selectFrom('OptOut')
+		.select('id')
+		.where('phoneNumber', '=', recipient.phoneNumber)
+		.executeTakeFirst()
 
 	const { userId: _userId, ...recipientData } = recipient
 

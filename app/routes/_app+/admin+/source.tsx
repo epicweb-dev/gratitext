@@ -8,12 +8,13 @@ import {
 	useFetcher,
 	useLoaderData,
 } from 'react-router'
+import { createId } from '@paralleldrive/cuid2'
 import { z } from 'zod'
 import { GeneralErrorBoundary } from '#app/components/error-boundary.js'
 import { Field } from '#app/components/forms.js'
 import { Spacer } from '#app/components/spacer.js'
 import { StatusButton } from '#app/components/ui/status-button.js'
-import { prisma } from '#app/utils/db.server.js'
+import { db } from '#app/utils/db.server.js'
 import { useDoubleCheck } from '#app/utils/misc.js'
 import { requireUserWithRole } from '#app/utils/permissions.server.js'
 
@@ -23,9 +24,11 @@ export const handle: SEOHandle = {
 
 export async function loader({ request }: LoaderFunctionArgs) {
 	await requireUserWithRole(request, 'admin')
-	const sourceNumbers = await prisma.sourceNumber.findMany({
-		select: { id: true, phoneNumber: true },
-	})
+	const sourceNumbers = await db
+		.selectFrom('SourceNumber')
+		.select(['id', 'phoneNumber'])
+		.orderBy('id')
+		.execute()
 	return json({ sourceNumbers })
 }
 
@@ -73,9 +76,16 @@ async function createSourceAction({ formData }: SourceActionArgs) {
 
 	const { phoneNumber } = submission.value
 
-	await prisma.sourceNumber.create({
-		data: { phoneNumber },
-	})
+	const now = new Date()
+	await db
+		.insertInto('SourceNumber')
+		.values({
+			id: createId(),
+			phoneNumber,
+			createdAt: now,
+			updatedAt: now,
+		})
+		.execute()
 
 	return json({ result: submission.reply() })
 }
@@ -95,7 +105,7 @@ async function deleteSourceAction({ formData }: SourceActionArgs) {
 
 	const { id } = submission.value
 
-	await prisma.sourceNumber.delete({ where: { id } })
+	await db.deleteFrom('SourceNumber').where('id', '=', id).execute()
 
 	return json({ result: submission.reply() })
 }
@@ -116,7 +126,11 @@ async function updateSourceAction({ formData }: SourceActionArgs) {
 
 	const { id, phoneNumber } = submission.value
 
-	await prisma.sourceNumber.update({ where: { id }, data: { phoneNumber } })
+	await db
+		.updateTable('SourceNumber')
+		.set({ phoneNumber, updatedAt: new Date() })
+		.where('id', '=', id)
+		.execute()
 
 	return json({ result: submission.reply() })
 }

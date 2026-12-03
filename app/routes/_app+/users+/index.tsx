@@ -10,7 +10,7 @@ import { z } from 'zod'
 import { GeneralErrorBoundary } from '#app/components/error-boundary.tsx'
 import { ErrorList } from '#app/components/forms.tsx'
 import { SearchBar } from '#app/components/search-bar.tsx'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { cn, useDelayedIsPending } from '#app/utils/misc.tsx'
 import { requireUserWithRole } from '#app/utils/permissions.server.js'
 
@@ -35,13 +35,17 @@ export async function loader({ request }: LoaderFunctionArgs) {
 	}
 
 	const like = `%${searchTerm ?? ''}%`
-	const rawUsers = await prisma.$queryRaw`
-		SELECT User.id, User.username, User.name
-		FROM User
-		WHERE User.username LIKE ${like}
-		OR User.name LIKE ${like}
-		LIMIT 50
-	`
+	const rawUsers = await db
+		.selectFrom('User')
+		.select(['id', 'username', 'name'])
+		.where((eb) =>
+			eb.or([
+				eb('username', 'like', like),
+				eb('name', 'like', like),
+			]),
+		)
+		.limit(50)
+		.execute()
 	// TODO: add ordering and pagination
 
 	const result = UserSearchResultsSchema.safeParse(rawUsers)

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { getScheduleWindow } from './cron.server.ts'
-import { prisma } from './db.server.ts'
+import { batch, db } from './db.server.ts'
 import {
 	NEXT_SCHEDULE_SENTINEL_DATE,
 	PREV_SCHEDULE_SENTINEL_DATE,
@@ -43,37 +43,40 @@ export async function sendTextToRecipient({
 	recipientId: string
 	messageId: string
 }): ReturnType<typeof sendText> {
-	const recipient = await prisma.recipient.findUnique({
-		where: { id: recipientId },
-		select: {
-			phoneNumber: true,
-			verified: true,
-			scheduleCron: true,
-			timeZone: true,
-			user: { select: { id: true, stripeId: true } },
-		},
-	})
+	const recipient = await db
+		.selectFrom('Recipient')
+		.innerJoin('User', 'User.id', 'Recipient.userId')
+		.select([
+			'Recipient.phoneNumber',
+			'Recipient.verified',
+			'Recipient.scheduleCron',
+			'Recipient.timeZone',
+			'User.id as userId',
+			'User.stripeId',
+		])
+		.where('Recipient.id', '=', recipientId)
+		.executeTakeFirst()
 	if (!recipient) {
 		return { status: 'error', error: 'Recipient not found' }
 	}
 	if (!recipient.verified) {
 		return { status: 'error', error: 'Recipient not verified' }
 	}
-	if (!recipient.user.stripeId) {
+	if (!recipient.stripeId) {
 		return { status: 'error', error: 'User not subscribed' }
 	}
-	const { products, cancelAt } = await getCustomerProducts(
-		recipient.user.stripeId,
-	)
+	const { products, cancelAt } = await getCustomerProducts(recipient.stripeId)
 	if (cancelAt && cancelAt < new Date().getTime()) {
 		return { status: 'error', error: 'Subscription expired' }
 	}
-	const messageCountInLastTwentyThreeHours = await prisma.message.count({
-		where: {
-			recipient: { userId: recipient.user.id },
-			sentAt: { gte: new Date(Date.now() - 1000 * 60 * 60 * 23) },
-		},
-	})
+	const messageCount = await db
+		.selectFrom('Message')
+		.innerJoin('Recipient', 'Recipient.id', 'Message.recipientId')
+		.select((eb) => eb.fn.countAll<number>().as('count'))
+		.where('Recipient.userId', '=', recipient.userId)
+		.where('Message.sentAt', '>=', new Date(Date.now() - 1000 * 60 * 60 * 23))
+		.executeTakeFirstOrThrow()
+	const messageCountInLastTwentyThreeHours = Number(messageCount.count)
 
 	const isPremium = products.includes('premium')
 	const limit = isPremium ? 10 : 1
@@ -86,10 +89,11 @@ export async function sendTextToRecipient({
 		}
 	}
 
-	const message = await prisma.message.findUnique({
-		where: { id: messageId },
-		select: { content: true },
-	})
+	const message = await db
+		.selectFrom('Message')
+		.select('content')
+		.where('id', '=', messageId)
+		.executeTakeFirst()
 	if (!message) {
 		return { status: 'error', error: 'Message not found' }
 	}
@@ -115,22 +119,24 @@ export async function sendTextToRecipient({
 			}
 		}
 
-		await prisma.message.update({
-			select: { id: true },
-			where: { id: messageId },
-			data: { sentAt, twilioId: result.data.sid },
-		})
 		// Update denormalized fields on Recipient for cron query performance.
 		// lastSentAt is equivalent to MAX(Message.sentAt) but stored directly to avoid
 		// slow JOIN + GROUP BY aggregation. See prisma/sql/getrecipientsforcron.sql
-		await prisma.recipient.update({
-			where: { id: recipientId },
-			data: {
-				lastSentAt: sentAt,
-				prevScheduledAt: scheduleData.prevScheduledAt,
-				nextScheduledAt: scheduleData.nextScheduledAt,
-			},
-		})
+		await batch([
+			db
+				.updateTable('Message')
+				.set({ sentAt, twilioId: result.data.sid, updatedAt: sentAt })
+				.where('id', '=', messageId),
+			db
+				.updateTable('Recipient')
+				.set({
+					lastSentAt: sentAt,
+					prevScheduledAt: scheduleData.prevScheduledAt,
+					nextScheduledAt: scheduleData.nextScheduledAt,
+					updatedAt: sentAt,
+				})
+				.where('id', '=', recipientId),
+		])
 	}
 	return result
 }
@@ -145,10 +151,11 @@ export async function sendText({
 	| { status: 'success'; data: z.infer<typeof TwilioResponseSchema> }
 	| { status: 'error'; error: string }
 > {
-	const optOut = await prisma.optOut.findFirst({
-		where: { phoneNumber: to },
-		select: { id: true },
-	})
+	const optOut = await db
+		.selectFrom('OptOut')
+		.select('id')
+		.where('phoneNumber', '=', to)
+		.executeTakeFirst()
 	if (optOut) {
 		return {
 			status: 'error',
@@ -157,9 +164,10 @@ export async function sendText({
 	}
 
 	// TODO: maybe we'll have more of these in the future?
-	const sourceNumber = await prisma.sourceNumber.findFirst({
-		select: { phoneNumber: true },
-	})
+	const sourceNumber = await db
+		.selectFrom('SourceNumber')
+		.select('phoneNumber')
+		.executeTakeFirst()
 
 	if (!sourceNumber) {
 		return { status: 'error', error: 'No source number found' }
@@ -176,7 +184,7 @@ export async function sendText({
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/x-www-form-urlencoded',
-				Authorization: `Basic ${Buffer.from(`${TWILIO_SID}:${TWILIO_TOKEN}`).toString('base64')}`,
+				Authorization: `Basic ${btoa(`${TWILIO_SID}:${TWILIO_TOKEN}`)}`,
 			},
 			body: params.toString(),
 		},

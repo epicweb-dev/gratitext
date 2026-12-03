@@ -1,11 +1,12 @@
 import { type Submission } from '@conform-to/react'
 import { parseWithZod } from '@conform-to/zod/v4'
+import { createId } from '@paralleldrive/cuid2'
 import { data as json } from 'react-router'
 import { z } from 'zod'
 import { handleVerification as handleChangePhoneNumberVerification } from '#app/routes/_app+/settings.profile+/change-number.server.tsx'
 import { twoFAVerificationType } from '#app/routes/_app+/settings.profile+/two-factor.tsx'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { getDomainUrl } from '#app/utils/misc.tsx'
 import { redirectWithToast } from '#app/utils/toast.server.ts'
 import { generateTOTP, verifyTOTP } from '#app/utils/totp.server.ts'
@@ -103,11 +104,18 @@ export async function prepareVerification({
 		...verificationConfig,
 		expiresAt: new Date(Date.now() + verificationConfig.period * 1000),
 	}
-	await prisma.verification.upsert({
-		where: { target_type: { target, type } },
-		create: verificationData,
-		update: verificationData,
-	})
+	const now = new Date()
+	await db
+		.insertInto('Verification')
+		.values({
+			id: createId(),
+			createdAt: now,
+			...verificationData,
+		})
+		.onConflict((conflict) =>
+			conflict.columns(['target', 'type']).doUpdateSet(verificationData),
+		)
+		.execute()
 
 	// add the otp to the url we'll text the user.
 	verifyUrl.searchParams.set(codeQueryParam, otp)
@@ -124,13 +132,15 @@ export async function isCodeValid({
 	type: VerificationTypes | typeof twoFAVerifyVerificationType
 	target: string
 }) {
-	const verification = await prisma.verification.findUnique({
-		where: {
-			target_type: { target, type },
-			OR: [{ expiresAt: { gt: new Date() } }, { expiresAt: null }],
-		},
-		select: { algorithm: true, secret: true, period: true, charSet: true },
-	})
+	const verification = await db
+		.selectFrom('Verification')
+		.select(['algorithm', 'secret', 'period', 'charSet'])
+		.where('target', '=', target)
+		.where('type', '=', type)
+		.where((eb) =>
+			eb.or([eb('expiresAt', '>', new Date()), eb('expiresAt', 'is', null)]),
+		)
+		.executeTakeFirst()
 	if (!verification) return false
 	const result = await verifyTOTP({
 		otp: code,
@@ -174,14 +184,11 @@ export async function validateRequest(
 	const { value: submissionValue } = submission
 
 	async function deleteVerification() {
-		await prisma.verification.delete({
-			where: {
-				target_type: {
-					type: submissionValue[typeQueryParam],
-					target: submissionValue[targetQueryParam],
-				},
-			},
-		})
+		await db
+			.deleteFrom('Verification')
+			.where('target', '=', submissionValue[targetQueryParam])
+			.where('type', '=', submissionValue[typeQueryParam])
+			.execute()
 	}
 
 	switch (submissionValue[typeQueryParam]) {

@@ -29,7 +29,7 @@ import {
 	countryCodes,
 	defaultCountryCode,
 } from '#app/utils/country-codes.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { checkHoneypot } from '#app/utils/honeypot.server.ts'
 import { sendText } from '#app/utils/text.server.js'
 import { PhoneNumberSchema } from '#app/utils/user-validation.ts'
@@ -70,12 +70,16 @@ export async function action({ request }: ActionFunctionArgs) {
 				countryCode: data.countryCode,
 				phoneNumber: data.phoneNumber,
 			})
-			const user = await prisma.user.findFirst({
-				where: {
-					OR: [{ phoneNumber: identifier }, { username: identifier }],
-				},
-				select: { id: true },
-			})
+			const user = await db
+				.selectFrom('User')
+				.select('id')
+				.where((eb) =>
+					eb.or([
+						eb('phoneNumber', '=', identifier),
+						eb('username', '=', identifier),
+					]),
+				)
+				.executeTakeFirst()
 			if (!user) {
 				ctx.addIssue({
 					path: ['phoneNumber'],
@@ -95,12 +99,16 @@ export async function action({ request }: ActionFunctionArgs) {
 	}
 	const identifier = getIdentifier(submission.value)
 
-	const user = await prisma.user.findFirstOrThrow({
-		where: {
-			OR: [{ phoneNumber: identifier }, { username: identifier }],
-		},
-		select: { phoneNumber: true, username: true },
-	})
+	const user = await db
+		.selectFrom('User')
+		.select(['phoneNumber', 'username'])
+		.where((eb) =>
+			eb.or([
+				eb('phoneNumber', '=', identifier),
+				eb('username', '=', identifier),
+			]),
+		)
+		.executeTakeFirstOrThrow()
 
 	const { verifyUrl, redirectTo, otp } = await prepareVerification({
 		period: 10 * 60,

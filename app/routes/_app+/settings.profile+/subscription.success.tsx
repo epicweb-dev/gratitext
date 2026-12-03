@@ -1,7 +1,7 @@
 import { invariantResponse } from '@epic-web/invariant'
 import { redirect, type LoaderFunctionArgs } from 'react-router'
 import { requireUserId } from '#app/utils/auth.server.js'
-import { prisma } from '#app/utils/db.server.js'
+import { db } from '#app/utils/db.server.js'
 import { getCustomerIdFromSession } from '#app/utils/stripe.server.ts'
 
 export async function loader({ request }: LoaderFunctionArgs) {
@@ -16,11 +16,11 @@ export async function loader({ request }: LoaderFunctionArgs) {
 	invariantResponse(sessionId, 'Invalid session', { status: 400 })
 
 	const customerId = await getCustomerIdFromSession(sessionId)
-	await prisma.user.update({
-		where: { id: userId },
-		data: { stripeId: customerId },
-		select: { id: true },
-	})
+	await db
+		.updateTable('User')
+		.set({ stripeId: customerId, updatedAt: new Date() })
+		.where('id', '=', userId)
+		.execute()
 
 	return redirect('/settings/profile/subscription')
 }

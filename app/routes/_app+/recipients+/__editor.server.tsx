@@ -1,10 +1,11 @@
 import { parseWithZod } from '@conform-to/zod/v4'
 import { invariant, invariantResponse } from '@epic-web/invariant'
+import { createId } from '@paralleldrive/cuid2'
 import { data as json, redirect, type ActionFunctionArgs } from 'react-router'
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { combinePhoneNumber } from '#app/utils/country-codes.ts'
 import { getScheduleWindow } from '#app/utils/cron.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import {
 	NEXT_SCHEDULE_SENTINEL_DATE,
 	PREV_SCHEDULE_SENTINEL_DATE,
@@ -31,10 +32,11 @@ export async function handleVerification({ submission }: VerifyFunctionArgs) {
 		'Submission should be successful by now',
 	)
 	const target = submission.value.target
-	const recipient = await prisma.recipient.findFirst({
-		where: { phoneNumber: target },
-		select: { phoneNumber: true, id: true, name: true },
-	})
+	const recipient = await db
+		.selectFrom('Recipient')
+		.select(['phoneNumber', 'id', 'name'])
+		.where('phoneNumber', '=', target)
+		.executeTakeFirst()
 
 	if (!recipient) {
 		return json(
@@ -43,10 +45,11 @@ export async function handleVerification({ submission }: VerifyFunctionArgs) {
 		)
 	}
 
-	await prisma.recipient.update({
-		where: { id: recipient.id },
-		data: { verified: true },
-	})
+	await db
+		.updateTable('Recipient')
+		.set({ verified: true, updatedAt: new Date() })
+		.where('id', '=', recipient.id)
+		.execute()
 
 	return redirectWithToast(`/recipients/${recipient.id}`, {
 		type: 'success',
@@ -73,17 +76,18 @@ export async function action({ request, params }: ActionFunctionArgs) {
 	const { recipientId } = params
 
 	const recipient = recipientId
-		? await prisma.recipient.findUnique({
-				where: { id: recipientId },
-				select: {
-					id: true,
-					userId: true,
-					name: true,
-					phoneNumber: true,
-					verified: true,
-					disabled: true,
-				},
-			})
+		? await db
+				.selectFrom('Recipient')
+				.select([
+					'id',
+					'userId',
+					'name',
+					'phoneNumber',
+					'verified',
+					'disabled',
+				])
+				.where('id', '=', recipientId)
+				.executeTakeFirst()
 		: null
 	const ownedRecipient =
 		recipient && recipient.userId === userId
@@ -177,35 +181,39 @@ export async function usertRecipientAction({
 		nextScheduledAt: scheduleData.nextScheduledAt,
 	}
 
-	const user = await prisma.user.findUnique({
-		where: { id: userId },
-		select: { name: true, username: true, phoneNumber: true },
-	})
+	const user = await db
+		.selectFrom('User')
+		.select(['name', 'username', 'phoneNumber'])
+		.where('id', '=', userId)
+		.executeTakeFirst()
 	invariantResponse(user, 'User not found')
 
 	if (recipientId) {
 		invariantResponse(recipient, 'Recipient not found')
-		const updatedRecipient = await prisma.recipient.update({
-			select: { id: true },
-			where: { id: recipientId },
-			data: {
-				name,
-				// only change the verified state to unverified if the phone number has changed
-				// if it's unchanged, then don't change the verified state because you could
-				// accidentally change it from false to true.
-				verified: phoneNumber !== recipient?.phoneNumber ? false : undefined,
-				phoneNumber,
-				scheduleCron,
-				timeZone,
-				disabled: disabled ?? false,
-				...scheduleFields,
-			},
-		})
+		const updateValues = {
+			name,
+			phoneNumber,
+			scheduleCron,
+			timeZone,
+			disabled: disabled ?? false,
+			updatedAt: new Date(),
+			...scheduleFields,
+			...(phoneNumber !== recipient.phoneNumber ? { verified: false } : {}),
+		}
+		const updatedRecipient = await db
+			.updateTable('Recipient')
+			.set(updateValues)
+			.where('id', '=', recipientId)
+			.returning('id')
+			.executeTakeFirstOrThrow()
 		return redirect(`/recipients/${updatedRecipient.id}`)
 	} else {
-		const newRecipient = await prisma.recipient.create({
-			select: { id: true },
-			data: {
+		const id = createId()
+		const now = new Date()
+		await db
+			.insertInto('Recipient')
+			.values({
+				id,
 				name,
 				phoneNumber,
 				scheduleCron,
@@ -213,11 +221,13 @@ export async function usertRecipientAction({
 				timeZone,
 				verified: false,
 				disabled: disabled ?? false,
+				createdAt: now,
+				updatedAt: now,
 				...scheduleFields,
-			},
-		})
+			})
+			.execute()
 
-		return redirectWithToast(`/recipients/${newRecipient.id}/edit`, {
+		return redirectWithToast(`/recipients/${id}/edit`, {
 			type: 'success',
 			title: 'Recipient created',
 			description:
@@ -242,16 +252,17 @@ export async function deleteRecipientAction({
 
 	const { recipientId } = submission.value
 
-	const recipient = await prisma.recipient.findUnique({
-		select: { id: true, userId: true },
-		where: { id: recipientId },
-	})
+	const recipient = await db
+		.selectFrom('Recipient')
+		.select(['id', 'userId'])
+		.where('id', '=', recipientId)
+		.executeTakeFirst()
 
 	if (!recipient || recipient.userId !== userId) {
 		throw new Response('Not found', { status: 404 })
 	}
 
-	await prisma.recipient.delete({ where: { id: recipient.id } })
+	await db.deleteFrom('Recipient').where('id', '=', recipient.id).execute()
 
 	return redirectWithToast(`/recipients`, {
 		type: 'success',
@@ -267,10 +278,12 @@ export async function sendVerificationAction({
 }: RecipientActionArgs) {
 	const type: VerificationTypes = 'validate-recipient'
 	const target = recipient.phoneNumber
-	const existingVerification = await prisma.verification.findUnique({
-		where: { target_type: { type, target } },
-		select: { id: true, createdAt: true },
-	})
+	const existingVerification = await db
+		.selectFrom('Verification')
+		.select(['id', 'createdAt'])
+		.where('target', '=', target)
+		.where('type', '=', type)
+		.executeTakeFirst()
 	if (
 		existingVerification?.createdAt &&
 		Date.now() - existingVerification.createdAt.getTime() < 1000 * 60
@@ -298,10 +311,11 @@ export async function sendVerificationAction({
 			target: recipient.phoneNumber,
 		})
 
-		const user = await prisma.user.findUniqueOrThrow({
-			where: { id: userId },
-			select: { name: true, username: true, phoneNumber: true },
-		})
+		const user = await db
+			.selectFrom('User')
+			.select(['name', 'username', 'phoneNumber'])
+			.where('id', '=', userId)
+			.executeTakeFirstOrThrow()
 
 		await sendText({
 			to: recipient.phoneNumber,

@@ -7,7 +7,7 @@ import {
 	useLoaderData,
 } from 'react-router'
 import { requireUserId } from '#app/utils/auth.server.ts'
-import { prisma } from '#app/utils/db.server.ts'
+import { db } from '#app/utils/db.server.ts'
 import { twoFAVerificationType } from './two-factor.tsx'
 
 /** Settings sit on the beige tint on phones and plain white on desktop. */
@@ -18,26 +18,27 @@ export const handle: SEOHandle & { pageTint: 'hero' } = {
 
 export async function loader({ request }: LoaderFunctionArgs) {
 	const userId = await requireUserId(request)
-	const user = await prisma.user.findUnique({
-		where: { id: userId },
-		select: {
-			id: true,
-			name: true,
-			username: true,
-			phoneNumber: true,
-			_count: {
-				select: {
-					sessions: { where: { expirationDate: { gt: new Date() } } },
-				},
-			},
-		},
-	})
+	const [user, activeSessions] = await Promise.all([
+		db
+			.selectFrom('User')
+			.select(['id', 'name', 'username', 'phoneNumber'])
+			.where('id', '=', userId)
+			.executeTakeFirst(),
+		db
+			.selectFrom('Session')
+			.select((eb) => eb.fn.countAll<number>().as('count'))
+			.where('userId', '=', userId)
+			.where('expirationDate', '>', new Date())
+			.executeTakeFirstOrThrow(),
+	])
 	invariantResponse(user, 'User not found', { status: 404 })
 
-	const twoFactorVerification = await prisma.verification.findUnique({
-		select: { id: true },
-		where: { target_type: { type: twoFAVerificationType, target: userId } },
-	})
+	const twoFactorVerification = await db
+		.selectFrom('Verification')
+		.select('id')
+		.where('target', '=', userId)
+		.where('type', '=', twoFAVerificationType)
+		.executeTakeFirst()
 
 	return json({
 		user: {
@@ -45,7 +46,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 			name: user.name,
 			username: user.username,
 			phoneNumber: user.phoneNumber,
-			otherSessionsCount: Math.max(user._count.sessions - 1, 0),
+			otherSessionsCount: Math.max(Number(activeSessions.count) - 1, 0),
 		},
 		isTwoFactorEnabled: Boolean(twoFactorVerification),
 	})
