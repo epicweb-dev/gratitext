@@ -258,13 +258,14 @@ async function getTextSourceNumber(to: string) {
 	return { status: 'success', phoneNumber: sourceNumber.phoneNumber } as const
 }
 
-async function sendClaimedText({
+export async function sendClaimedText({
 	key,
 	recipientId,
 	messageId,
 	to,
 	from,
 	message,
+	postMessage,
 }: {
 	key: string
 	recipientId: string
@@ -272,22 +273,25 @@ async function sendClaimedText({
 	to: string
 	from: string
 	message: string
+	postMessage?: (params: URLSearchParams) => Promise<Response>
 }): ReturnType<typeof sendText> {
 	const params = new URLSearchParams({
 		To: to,
 		From: from,
 		Body: message,
 	})
-	const response = await fetchTwilio(
-		`https://api.twilio.com/2010-04-01/Accounts/${requireTwilioSid()}/Messages.json`,
-		{
-			method: 'POST',
-			headers: {
-				'Content-Type': 'application/x-www-form-urlencoded',
-			},
-			body: params.toString(),
-		},
-	)
+	const response = postMessage
+		? await postMessage(params)
+		: await fetchTwilio(
+				`https://api.twilio.com/2010-04-01/Accounts/${requireTwilioSid()}/Messages.json`,
+				{
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/x-www-form-urlencoded',
+					},
+					body: params.toString(),
+				},
+			)
 	if (response.status >= 400 && response.status < 500) {
 		await failSendClaim(key, `http_${response.status}`)
 		return { status: 'error', error: await response.text() }

@@ -35,13 +35,15 @@ for (const entry of Object.keys(sourcePackage.exports)) {
 	outputExports[entry] =
 		entry === '.'
 			? './app.js'
-			: entry === './migrate'
-				? './migrate.js'
-				: entry === './data-import'
-					? './data-import.js'
-				: entry === './webhooks/twilio-sms'
-					? './webhooks/twilio-sms.js'
-					: sourcePackage.exports[entry]!
+				: entry === './migrate'
+					? './migrate.js'
+					: entry === './data-import'
+						? './data-import.js'
+						: entry === './send-dry-run'
+							? './send-dry-run.js'
+						: entry === './webhooks/twilio-sms'
+							? './webhooks/twilio-sms.js'
+							: sourcePackage.exports[entry]!
 }
 const packageManifest = {
 	name: sourcePackage.name,

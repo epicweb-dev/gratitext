@@ -165,6 +165,7 @@
     ".": "./kody/app.ts",
     "./migrate": "./kody/migrate.ts",
     "./data-import": "./kody/data-import.ts",
+    "./send-dry-run": "./kody/send-dry-run.ts",
     "./webhooks/twilio-sms": "./kody/webhooks/twilio-sms.ts"
   },
   "kody": {

@@ -1,5 +1,6 @@
-import type { AppLoadContext, ServerBuild } from 'react-router'
 import { kody } from 'kody:runtime'
+import { type AppLoadContext, type ServerBuild } from 'react-router'
+import { type KodyRequestTiming } from './request-timing.ts'
 
 const APEX_HOST = 'gratitext.app'
 const CANONICAL_HOST = `www.${APEX_HOST}`
@@ -72,6 +73,7 @@ export async function handleKodyRequest(
 	request: Request,
 	serverBuild: ServerBuild,
 	handleRequest: RequestHandler,
+	timing: KodyRequestTiming,
 ) {
 	const url = new URL(request.url)
 	const host = request.headers.get('x-forwarded-host') ?? url.host
@@ -93,11 +95,15 @@ export async function handleKodyRequest(
 		return createRedirectResponse(`${safePath}${url.search}`, 302)
 	}
 
+	const rateLimitStartedAt = performance.now()
 	const rateLimit = await checkRateLimit(request, url.pathname)
+	timing.rateLimitDuration = performance.now() - rateLimitStartedAt
 	if (rateLimit) return rateLimit
 
 	const cspNonce = createCspNonce()
+	const requestStartedAt = performance.now()
 	const response = await handleRequest(request, { cspNonce, serverBuild })
+	timing.requestDuration = performance.now() - requestStartedAt
 	return addHelmetHeaders(response, cspNonce)
 }
 
