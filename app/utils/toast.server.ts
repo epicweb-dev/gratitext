@@ -65,9 +65,9 @@ export async function createToastHeaders(toastInput: ToastInput) {
 }
 
 export async function getToast(request: Request) {
-	const session = await toastSessionStorage.getSession(
-		request.headers.get('cookie'),
-	)
+	const cookie = request.headers.get('cookie')
+	if (!cookie) return { toast: null, headers: null }
+	const session = await toastSessionStorage.getSession(cookie)
 	const result = ToastSchema.safeParse(session.get(toastKey))
 	const toast = result.success ? result.data : null
 	return {

@@ -13,6 +13,12 @@ const configTtl = 60_000
 let cachedConfig: Record<string, string> | undefined
 let cacheExpiresAt = 0
 
+export function setKodyPublicEnv() {
+	globalThis.process ??= { env: {} } as NodeJS.Process
+	process.env.NODE_ENV = 'production'
+	process.env.KODY_COOKIE_PREFIX = packageContext?.cookiePrefix ?? ''
+}
+
 export async function loadKodyConfig() {
 	let config: Record<string, string>
 	if (cachedConfig && Date.now() < cacheExpiresAt) {
@@ -51,9 +57,7 @@ export async function loadKodyConfig() {
 		cacheExpiresAt = Date.now() + configTtl
 	}
 
-	globalThis.process ??= { env: {} } as NodeJS.Process
-	process.env.NODE_ENV = 'production'
-	process.env.KODY_COOKIE_PREFIX = packageContext?.cookiePrefix ?? ''
+	setKodyPublicEnv()
 	for (const key of ['SESSION_SECRET', 'HONEYPOT_SECRET', ...configKeys]) {
 		const value = config[key]
 		if (value) process.env[key] = value

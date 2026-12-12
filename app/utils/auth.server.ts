@@ -57,15 +57,16 @@ export function getSessionRenewal(request: Request) {
 }
 
 export async function getUserId(request: Request) {
+	const cookie = request.headers.get('cookie')
+	if (!cookie) return null
+
 	const cachedUserId = userIdByRequest.get(request)
 	if (cachedUserId) {
 		return cachedUserId
 	}
 
 	const userIdPromise = (async () => {
-		const authSession = await authSessionStorage.getSession(
-			request.headers.get('cookie'),
-		)
+		const authSession = await authSessionStorage.getSession(cookie)
 		const sessionId = authSession.get(sessionKey)
 		if (!sessionId) return null
 

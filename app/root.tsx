@@ -11,7 +11,6 @@ import {
 	ScrollRestoration,
 	useLoaderData,
 } from 'react-router'
-import { HoneypotProvider } from 'remix-utils/honeypot/react'
 import { GeneralErrorBoundary } from './components/error-boundary.tsx'
 import { EpicProgress } from './components/progress-bar.tsx'
 import { useToast } from './components/toaster.tsx'
@@ -24,7 +23,6 @@ import { getUserId, logout } from './utils/auth.server.ts'
 import { ClientHintCheck, getHints } from './utils/client-hints.tsx'
 import { db } from './utils/db.server.ts'
 import { getEnv } from './utils/env.server.ts'
-import { honeypot } from './utils/honeypot.server.ts'
 import { combineHeaders, getDomainUrl } from './utils/misc.tsx'
 import { useNonce } from './utils/nonce-provider.ts'
 import { getTheme, type Theme } from './utils/theme.server.ts'
@@ -137,7 +135,6 @@ export async function loader({ request }: LoaderFunctionArgs) {
 		await logout({ request, redirectTo: '/' })
 	}
 	const { toast, headers: toastHeaders } = await getToast(request)
-	const honeyProps = await honeypot.getInputProps()
 
 	return json(
 		{
@@ -152,7 +149,6 @@ export async function loader({ request }: LoaderFunctionArgs) {
 			},
 			ENV: getEnv(),
 			toast,
-			honeyProps,
 		},
 		{
 			headers: combineHeaders(
@@ -232,12 +228,9 @@ function App() {
 }
 
 function AppWithProviders() {
-	const data = useLoaderData<typeof loader>()
 	return (
 		<TooltipProvider>
-			<HoneypotProvider {...data.honeyProps}>
-				<App />
-			</HoneypotProvider>
+			<App />
 		</TooltipProvider>
 	)
 }
