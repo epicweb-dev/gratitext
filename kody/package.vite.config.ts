@@ -88,6 +88,7 @@ export default defineConfig({
 				migrate: resolve(root, 'kody/migrate.ts'),
 				'data-import': resolve(root, 'kody/data-import.ts'),
 				'send-dry-run': resolve(root, 'kody/send-dry-run.ts'),
+				'config-set': resolve(root, 'kody/config-set.ts'),
 			},
 			external: [/^kody:runtime$/],
 			output: {

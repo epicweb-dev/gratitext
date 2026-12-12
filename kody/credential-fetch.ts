@@ -8,7 +8,10 @@ function headersOnly(init: RequestInit) {
 }
 
 export async function fetchTwilio(url: string, init: RequestInit) {
-	return (await credential('twilio')).fetch(url, headersOnly(init))
+	init = headersOnly(init ?? {})
+	const headers = new Headers(init.headers)
+	headers.set('Authorization', '{{secret:TWILIO_AUTH_HEADER}}')
+	return fetch(url, { ...init, headers })
 }
 
 export async function fetchStripe(url: string, init: RequestInit) {

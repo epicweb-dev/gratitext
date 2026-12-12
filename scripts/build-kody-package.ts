@@ -43,7 +43,9 @@ for (const entry of Object.keys(sourcePackage.exports)) {
 							? './send-dry-run.js'
 						: entry === './webhooks/twilio-sms'
 							? './webhooks/twilio-sms.js'
-							: sourcePackage.exports[entry]!
+							: entry === './config-set'
+								? './config-set.js'
+								: sourcePackage.exports[entry]!
 }
 const packageManifest = {
 	name: sourcePackage.name,

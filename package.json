@@ -166,7 +166,8 @@
     "./migrate": "./kody/migrate.ts",
     "./data-import": "./kody/data-import.ts",
     "./send-dry-run": "./kody/send-dry-run.ts",
-    "./webhooks/twilio-sms": "./kody/webhooks/twilio-sms.ts"
+    "./webhooks/twilio-sms": "./kody/webhooks/twilio-sms.ts",
+    "./config-set": "./kody/config-set.ts"
   },
   "kody": {
     "id": "gratitext",
@@ -184,6 +185,9 @@
       },
       "stripe": {
         "description": "Stripe account used to read GratiText subscriptions and open the billing portal"
+      },
+      "TWILIO_AUTH_HEADER": {
+        "description": "Prebuilt Twilio Basic auth header used for outbound SMS API calls"
       }
     },
     "webhooks": [
