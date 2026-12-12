@@ -10,6 +10,10 @@ type RequestHandler = (
 	loadContext: AppLoadContext,
 ) => Promise<Response>
 
+export type EarlyRateLimit = Promise<
+	{ ok: true; response: Response | null } | { ok: false; error: unknown }
+>
+
 function createCspNonce() {
 	const bytes = crypto.getRandomValues(new Uint8Array(16))
 	return btoa(String.fromCharCode(...bytes))
@@ -69,11 +73,47 @@ function addHelmetHeaders(response: Response, nonce: string) {
 	})
 }
 
+export function isEarlyRateLimitEligible(request: Request) {
+	const url = new URL(request.url)
+	const host = request.headers.get('x-forwarded-host') ?? url.host
+
+	return (
+		request.method === 'GET' &&
+		url.pathname === '/' &&
+		url.search === '' &&
+		host !== APEX_HOST &&
+		!request.headers.has('cookie') &&
+		!request.headers.has('authorization')
+	)
+}
+
+export function startEarlyRateLimit(
+	request: Request,
+	timing: KodyRequestTiming,
+	rateLimit = checkRateLimit,
+): EarlyRateLimit | undefined {
+	if (!isEarlyRateLimitEligible(request)) return undefined
+
+	const startedAt = performance.now()
+	return rateLimit(request, new URL(request.url).pathname).then(
+		(response) => {
+			timing.rateLimitDuration = performance.now() - startedAt
+			return { ok: true, response }
+		},
+		(error: unknown) => {
+			timing.rateLimitDuration = performance.now() - startedAt
+			return { ok: false, error }
+		},
+	)
+}
+
 export async function handleKodyRequest(
 	request: Request,
 	serverBuild: ServerBuild,
 	handleRequest: RequestHandler,
 	timing: KodyRequestTiming,
+	earlyRateLimit?: EarlyRateLimit,
+	rateLimit = checkRateLimit,
 ) {
 	const url = new URL(request.url)
 	const host = request.headers.get('x-forwarded-host') ?? url.host
@@ -95,10 +135,16 @@ export async function handleKodyRequest(
 		return createRedirectResponse(`${safePath}${url.search}`, 302)
 	}
 
-	const rateLimitStartedAt = performance.now()
-	const rateLimit = await checkRateLimit(request, url.pathname)
-	timing.rateLimitDuration = performance.now() - rateLimitStartedAt
-	if (rateLimit) return rateLimit
+	if (earlyRateLimit) {
+		const result = await earlyRateLimit
+		if (!result.ok) throw result.error
+		if (result.response) return result.response
+	} else {
+		const rateLimitStartedAt = performance.now()
+		const rateLimitResponse = await rateLimit(request, url.pathname)
+		timing.rateLimitDuration = performance.now() - rateLimitStartedAt
+		if (rateLimitResponse) return rateLimitResponse
+	}
 
 	const cspNonce = createCspNonce()
 	const requestStartedAt = performance.now()
@@ -107,7 +153,7 @@ export async function handleKodyRequest(
 	return addHelmetHeaders(response, cspNonce)
 }
 
-async function checkRateLimit(request: Request, path: string) {
+export async function checkRateLimit(request: Request, path: string) {
 	const sensitivePaths = [
 		'/login',
 		'/signup',
