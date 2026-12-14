@@ -2,7 +2,12 @@ import { expect, mock, test } from 'bun:test'
 import { type ServerBuild } from 'react-router'
 
 const appRateLimit = mock(
-	async (_input: { key: string; limit: number; windowSeconds: number }) => ({
+	async (_input: {
+		key: string
+		limit: number
+		windowSeconds: number
+		edge?: boolean
+	}) => ({
 		allowed: false,
 		retryAfterSeconds: 30,
 	}),
@@ -120,6 +125,7 @@ test.each([
 			key: `${tier}:192.0.2.1`,
 			limit,
 			windowSeconds: 60,
+			edge: true,
 		})
 		expect(response.status).toBe(429)
 		expect(response.headers.get('Retry-After')).toBe('30')

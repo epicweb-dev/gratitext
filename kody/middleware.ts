@@ -145,6 +145,7 @@ export async function checkRateLimit(request: Request, path: string) {
 		key: `${tier}:${ip}`,
 		limit,
 		windowSeconds: 60,
+		edge: true,
 	})
 	if (result.allowed) return null
 	return new Response('Too many requests, please try again later.', {

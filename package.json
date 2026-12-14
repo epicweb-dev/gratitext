@@ -176,6 +176,7 @@
     "description": "GratiText: send thoughtful gratitude texts on a schedule",
     "app": {
       "entry": "./kody/app.ts",
+      "prewarm": true,
       "assets": {
         "directory": "./build-kody/client",
         "immutable": ["assets"]
