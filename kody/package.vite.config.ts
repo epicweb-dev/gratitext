@@ -83,6 +83,7 @@ export default defineConfig({
 		rollupOptions: {
 			input: {
 				app: resolve(root, 'kody/app.ts'),
+				'credential-fetch': resolve(root, 'kody/credential-fetch.ts'),
 				'jobs/send-due-texts': resolve(root, 'kody/jobs/send-due-texts.ts'),
 				'webhooks/twilio-sms': resolve(root, 'kody/webhooks/twilio-sms.ts'),
 				migrate: resolve(root, 'kody/migrate.ts'),
