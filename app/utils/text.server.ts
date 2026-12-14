@@ -52,10 +52,12 @@ export async function sendTextToRecipient({
 	recipientId,
 	messageId,
 	scheduledAt,
+	isCurrent,
 }: {
 	recipientId: string
 	messageId: string
 	scheduledAt?: Date
+	isCurrent?: (phoneNumber: string) => Promise<boolean>
 }): ReturnType<typeof sendText> {
 	if (!isSmsLive()) {
 		logSmsDryRun({ recipientId, messageId })
@@ -82,12 +84,14 @@ export async function sendTextToRecipient({
 	if (!recipient.verified) {
 		return { status: 'error', error: 'Recipient not verified' }
 	}
-	const message = await db
-		.selectFrom('Message')
-		.select(['content', 'sentAt'])
-		.where('id', '=', messageId)
-		.where('recipientId', '=', recipientId)
-		.executeTakeFirst()
+	const readMessage = () =>
+		db
+			.selectFrom('Message')
+			.select(['content', 'sentAt'])
+			.where('id', '=', messageId)
+			.where('recipientId', '=', recipientId)
+			.executeTakeFirst()
+	let message = await readMessage()
 	if (!message) {
 		return { status: 'error', error: 'Message not found' }
 	}
@@ -123,12 +127,22 @@ export async function sendTextToRecipient({
 
 	const sourceNumber = await getTextSourceNumber(recipient.phoneNumber)
 	if (sourceNumber.status === 'error') return sourceNumber
+	if (isCurrent) {
+		if (!(await isCurrent(recipient.phoneNumber))) {
+			return { status: 'error', error: 'Schedule no longer current' }
+		}
+		message = await readMessage()
+		if (!message || message.sentAt) {
+			return { status: 'error', error: 'Message no longer pending' }
+		}
+	}
 
 	const claim = await createMessageSendClaim({
 		messageId,
 		recipientId,
 		scheduledAt:
 			scheduledAt ?? recipient.prevScheduledAt ?? new Date(),
+		scheduledDestination: isCurrent ? recipient.phoneNumber : undefined,
 	})
 	if (!claim) {
 		return { status: 'error', error: 'Message send already claimed' }
@@ -149,11 +163,13 @@ export async function sendReminderToRecipient({
 	scheduledAt,
 	to,
 	message,
+	isCurrent,
 }: {
 	recipientId: string
 	scheduledAt: Date
 	to: string
 	message: string
+	isCurrent?: (phoneNumber: string) => Promise<boolean>
 }): ReturnType<typeof sendText> {
 	if (!isSmsLive()) {
 		logSmsDryRun({ recipientId })
@@ -162,8 +178,15 @@ export async function sendReminderToRecipient({
 
 	const sourceNumber = await getTextSourceNumber(to)
 	if (sourceNumber.status === 'error') return sourceNumber
+	if (isCurrent && !(await isCurrent(to))) {
+		return { status: 'error', error: 'Schedule no longer current' }
+	}
 
-	const claim = await createReminderSendClaim({ recipientId, scheduledAt })
+	const claim = await createReminderSendClaim({
+		recipientId,
+		scheduledAt,
+		scheduledDestination: isCurrent ? to : undefined,
+	})
 	if (!claim) {
 		return { status: 'error', error: 'Reminder send already claimed' }
 	}

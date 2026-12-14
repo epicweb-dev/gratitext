@@ -40,6 +40,7 @@ import { CronParseError, getSendTime } from '#app/utils/cron.server.js'
 import { db } from '#app/utils/db.server.ts'
 import { formatThreadDate, formatThreadTime } from '#app/utils/format-date.ts'
 import { cn } from '#app/utils/misc.tsx'
+import { refreshScheduledTexts } from '#app/utils/refresh-scheduled-texts.server.ts'
 import { getSubscriptionTier } from '#app/utils/stripe.server.ts'
 import { sendTextToRecipient } from '#app/utils/text.server.js'
 import { createToastHeaders } from '#app/utils/toast.server.js'
@@ -457,7 +458,7 @@ async function sendMessageAction({ formData, userId }: MessageActionArgs) {
 }
 
 const DeleteMessageSchema = z.object({ id: z.string() })
-async function deleteMessageAction({ formData }: MessageActionArgs) {
+async function deleteMessageAction({ formData, recipientId }: MessageActionArgs) {
 	const submission = parseWithZod(formData, {
 		schema: DeleteMessageSchema,
 	})
@@ -470,6 +471,7 @@ async function deleteMessageAction({ formData }: MessageActionArgs) {
 
 	const data = submission.value
 	await db.deleteFrom('Message').where('id', '=', data.id).execute()
+	await refreshScheduledTexts(recipientId)
 	return json({ result: submission.reply() }, { status: 200 })
 }
 
@@ -501,7 +503,7 @@ const UpdateMessageOrderSchema = z.object({
 	id: z.string(),
 	order: z.number().min(0),
 })
-async function updateMessageOrderAction({ formData }: MessageActionArgs) {
+async function updateMessageOrderAction({ formData, recipientId }: MessageActionArgs) {
 	const submission = parseWithZod(formData, {
 		schema: UpdateMessageOrderSchema,
 	})
@@ -518,6 +520,7 @@ async function updateMessageOrderAction({ formData }: MessageActionArgs) {
 		.set({ order: data.order, updatedAt: new Date() })
 		.where('id', '=', data.id)
 		.execute()
+	await refreshScheduledTexts(recipientId)
 	return json({ result: submission.reply() }, { status: 200 })
 }
 

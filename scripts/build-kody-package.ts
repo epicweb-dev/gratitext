@@ -41,6 +41,8 @@ for (const entry of Object.keys(sourcePackage.exports)) {
 						? './data-import.js'
 						: entry === './send-dry-run'
 							? './send-dry-run.js'
+						: entry === './scheduled-text'
+							? './scheduled-text.js'
 						: entry === './webhooks/twilio-sms'
 							? './webhooks/twilio-sms.js'
 							: entry === './config-set'
@@ -78,7 +80,7 @@ await cp(path.join(root, 'AGENTS.md'), path.join(dist, 'AGENTS.md'))
 await mkdir(path.join(dist, 'jobs'), { recursive: true })
 await writeFile(
 	path.join(dist, 'jobs/send-due-texts.d.ts'),
-	'declare function sendDueTexts(): Promise<void>\nexport default sendDueTexts\n',
+	'declare function sendDueTexts(): Promise<{ submitted: number; failed: number }>\nexport default sendDueTexts\n',
 )
 await mkdir(dist, { recursive: true })
 await writeFile(

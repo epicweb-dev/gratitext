@@ -1,4 +1,4 @@
-import  { type Compilable } from 'kysely'
+import { sql, type Compilable } from 'kysely'
 import { fetchTwilio } from './credential-fetch.server.ts'
 import { getScheduleWindow } from './cron.server.ts'
 import { batch, db } from './db.server.ts'
@@ -24,10 +24,12 @@ export async function createMessageSendClaim({
 	messageId,
 	recipientId,
 	scheduledAt,
+	scheduledDestination,
 }: {
 	messageId: string
 	recipientId: string
 	scheduledAt: Date
+	scheduledDestination?: string
 }) {
 	return createSendClaim({
 		key: await sha256hex(
@@ -37,15 +39,18 @@ export async function createMessageSendClaim({
 		messageId,
 		recipientId,
 		scheduledAt,
+		scheduledDestination,
 	})
 }
 
 export async function createReminderSendClaim({
 	recipientId,
 	scheduledAt,
+	scheduledDestination,
 }: {
 	recipientId: string
 	scheduledAt: Date
+	scheduledDestination?: string
 }) {
 	return createSendClaim({
 		key: await sha256hex(
@@ -55,6 +60,7 @@ export async function createReminderSendClaim({
 		messageId: null,
 		recipientId,
 		scheduledAt,
+		scheduledDestination,
 	})
 }
 
@@ -64,14 +70,39 @@ async function createSendClaim({
 	messageId,
 	recipientId,
 	scheduledAt,
+	scheduledDestination,
 }: {
 	key: string
 	kind: SendClaimKind
 	messageId: string | null
 	recipientId: string
 	scheduledAt: Date
+	scheduledDestination?: string
 }) {
 	const claimedAt = new Date()
+	if (scheduledDestination !== undefined) {
+		const result = await sql<{ key: string }>`
+			INSERT INTO "SendClaim" ("key", "kind", "messageId", "recipientId", "scheduledAt", "status", "claimedAt")
+			SELECT ${key}, ${kind}, ${messageId}, ${recipientId}, ${scheduledAt}, 'pending', ${claimedAt}
+			FROM "Recipient" AS r JOIN "User" AS u ON u."id" = r."userId"
+			WHERE r."id" = ${recipientId} AND r."verified" = 1 AND r."disabled" = 0
+				AND u."stripeId" IS NOT NULL
+				AND (CASE WHEN ${messageId} IS NULL THEN u."phoneNumber" ELSE r."phoneNumber" END) = ${scheduledDestination}
+				AND NOT EXISTS (SELECT 1 FROM "OptOut" WHERE "phoneNumber" = ${scheduledDestination})
+				AND NOT EXISTS (SELECT 1 FROM "SendClaim" WHERE "recipientId" = r."id" AND "status" = 'pending')
+				AND (${messageId} IS NULL OR r."lastSentAt" IS NULL OR r."lastSentAt" < ${scheduledAt})
+				AND ${messageId} IS (
+					SELECT "id" FROM "Message"
+					WHERE "recipientId" = r."id" AND "sentAt" IS NULL
+					ORDER BY "order", "id" LIMIT 1
+				)
+				AND (${messageId} IS NULL OR EXISTS (
+					SELECT 1 FROM "Message" WHERE "id" = ${messageId} AND "updatedAt" < ${scheduledAt}
+				))
+			ON CONFLICT DO NOTHING RETURNING "key"
+		`.execute(db)
+		return result.rows.length ? { key, claimedAt } : null
+	}
 	const result = await db
 		.insertInto('SendClaim')
 		.values({
@@ -191,17 +222,18 @@ export async function markReminderClaimSent({
 	])
 }
 
-export async function reconcilePendingClaims() {
+export async function reconcilePendingClaims(recipientId?: string) {
 	const reconciledRecipientIds = new Set<string>()
 	const cutoff = new Date(Date.now() - 2 * 60 * 1000)
-	const claims = await db
+	let query = db
 		.selectFrom('SendClaim')
 		.selectAll()
 		.where('status', '=', 'pending')
 		.where('claimedAt', '<=', cutoff)
 		.orderBy('claimedAt', 'asc')
 		.limit(50)
-		.execute()
+	if (recipientId) query = query.where('recipientId', '=', recipientId)
+	const claims = await query.execute()
 
 	for (const claim of claims) {
 		if (!isSmsLive()) {
@@ -267,19 +299,28 @@ export async function reconcilePendingClaims() {
 			}
 
 			const messages = getTwilioMessages(await response.json())
-			const cutoffDate = claim.claimedAt.getTime() - 60 * 1000
-			const match = messages?.find((message) => {
+			const claimedAt = claim.claimedAt.getTime()
+			const matches = messages?.filter((message) => {
 				const createdAt = new Date(message.date_created)
 				return (
 					message.body === body &&
 					!Number.isNaN(createdAt.getTime()) &&
-					createdAt.getTime() >= cutoffDate
+					createdAt.getTime() >= Math.floor(claimedAt / 1_000) * 1_000 &&
+					createdAt.getTime() <= claimedAt + 2 * 60_000
 				)
 			})
+			const match = matches?.length === 1 ? matches[0] : undefined
 			if (!match) {
 				logPendingClaim(claim.key, claim.recipientId, claim.claimedAt)
 				continue
 			}
+			const alreadyRecorded = await db
+				.selectFrom('SendClaim')
+				.select('key')
+				.where('twilioSid', '=', match.sid)
+				.where('key', '!=', claim.key)
+				.executeTakeFirst()
+			if (alreadyRecorded) continue
 
 			const sentAt = new Date(match.date_created)
 			if (claim.kind === 'message' && claim.messageId) {

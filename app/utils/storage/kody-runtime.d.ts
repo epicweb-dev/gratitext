@@ -13,6 +13,15 @@ declare module 'kody:runtime' {
 	export function credential(
 		key: 'twilio' | 'stripe',
 	): Promise<{ fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }>
+	export const workflows: {
+		create(input: {
+			exportName: string
+			idempotencyKey: string
+			runAt: string | Date
+			params: Record<string, unknown>
+			safeToRepeat?: boolean
+		}): Promise<unknown>
+	}
 	export const kody: {
 		appRateLimit(input: {
 			key: string

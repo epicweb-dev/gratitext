@@ -5,6 +5,7 @@ const stubbed = [
 	'cache.server.ts',
 	'litefs.server.ts',
 	'cron-runner.server.ts',
+	'refresh-scheduled-texts.server.ts',
 	'monitoring.client.tsx',
 ]
 const stubDir = path.join(import.meta.dirname, 'stubs')

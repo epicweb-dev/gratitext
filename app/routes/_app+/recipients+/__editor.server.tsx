@@ -6,6 +6,7 @@ import { requireUserId } from '#app/utils/auth.server.ts'
 import { combinePhoneNumber } from '#app/utils/country-codes.ts'
 import { getScheduleWindow } from '#app/utils/cron.server.ts'
 import { db } from '#app/utils/db.server.ts'
+import { refreshScheduledTexts } from '#app/utils/refresh-scheduled-texts.server.ts'
 import {
 	NEXT_SCHEDULE_SENTINEL_DATE,
 	PREV_SCHEDULE_SENTINEL_DATE,
@@ -51,6 +52,7 @@ export async function handleVerification({ submission }: VerifyFunctionArgs) {
 		.where('id', '=', recipient.id)
 		.execute()
 
+	await refreshScheduledTexts(recipient.id)
 	return redirectWithToast(`/recipients/${recipient.id}`, {
 		type: 'success',
 		title: 'Recipient verified',
@@ -206,6 +208,7 @@ export async function usertRecipientAction({
 			.where('id', '=', recipientId)
 			.returning('id')
 			.executeTakeFirstOrThrow()
+		await refreshScheduledTexts(updatedRecipient.id)
 		return redirect(`/recipients/${updatedRecipient.id}`)
 	} else {
 		const id = createId()

@@ -18,6 +18,7 @@ import { StatusButton } from '#app/components/ui/status-button.js'
 import { requireUserId } from '#app/utils/auth.server.js'
 import { db } from '#app/utils/db.server.js'
 import { useIsPending } from '#app/utils/misc.js'
+import { refreshScheduledTexts } from '#app/utils/refresh-scheduled-texts.server.ts'
 import { redirectWithToast } from '#app/utils/toast.server.js'
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
@@ -74,6 +75,7 @@ export async function action({ request, params }: ActionFunctionArgs) {
 		})
 		.execute()
 
+	await refreshScheduledTexts(recipientId)
 	return redirectWithToast(`/recipients/${recipientId}`, {
 		type: 'success',
 		title: 'Message created',
