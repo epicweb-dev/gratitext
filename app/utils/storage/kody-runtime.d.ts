@@ -12,7 +12,16 @@ declare module 'kody:runtime' {
 		| undefined
 	export function credential(
 		key: 'twilio' | 'stripe',
-	): Promise<{ fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> }>
+	): Promise<{
+		fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>
+		sign(input: {
+			type: 'hmac'
+			algorithm: 'hmac-sha1'
+			encoding: 'base64'
+			host: string
+			payload: { type: 'url.form-sorted'; url: string; body: string }
+		}): Promise<string>
+	}>
 	export const workflows: {
 		create(input: {
 			exportName: string

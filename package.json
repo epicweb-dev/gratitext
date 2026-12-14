@@ -168,6 +168,7 @@
     "./send-dry-run": "./kody/send-dry-run.ts",
     "./scheduled-text": "./kody/scheduled-text.ts",
     "./webhooks/twilio-sms": "./kody/webhooks/twilio-sms.ts",
+    "./twilio-sms-smoke": "./kody/twilio-sms-smoke.ts",
     "./config-set": "./kody/config-set.ts"
   },
   "kody": {

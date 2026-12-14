@@ -86,6 +86,7 @@ export default defineConfig({
 				'credential-fetch': resolve(root, 'kody/credential-fetch.ts'),
 				'jobs/send-due-texts': resolve(root, 'kody/jobs/send-due-texts.ts'),
 				'webhooks/twilio-sms': resolve(root, 'kody/webhooks/twilio-sms.ts'),
+				'twilio-sms-smoke': resolve(root, 'kody/twilio-sms-smoke.ts'),
 				migrate: resolve(root, 'kody/migrate.ts'),
 				'data-import': resolve(root, 'kody/data-import.ts'),
 				'send-dry-run': resolve(root, 'kody/send-dry-run.ts'),
