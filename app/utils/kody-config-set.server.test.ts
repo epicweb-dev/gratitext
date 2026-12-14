@@ -10,6 +10,9 @@ const packageStorage = {
 }
 
 await mock.module('kody:runtime', () => ({
+	credential: () => {
+		throw new Error('Unexpected credential lookup')
+	},
 	packageStorage: () => packageStorage,
 }))
 

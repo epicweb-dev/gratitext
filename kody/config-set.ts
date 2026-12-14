@@ -1,4 +1,5 @@
 import { packageStorage } from 'kody:runtime'
+import { fetchStripe } from './credential-fetch.ts'
 
 const KEY = 'gratitext:config'
 const ALLOWED = new Set([
@@ -11,6 +12,7 @@ const ALLOWED = new Set([
 
 type ConfigSetInput = {
 	probeTwilio?: unknown
+	probeStripe?: unknown
 	values?: unknown
 }
 
@@ -26,6 +28,13 @@ async function probeTwilio() {
 
 export default async function configSet(input: ConfigSetInput = {}) {
 	if (input.probeTwilio === true) return probeTwilio()
+	if (input.probeStripe === true) {
+		const response = await fetchStripe(
+			'https://api.stripe.com/v1/subscriptions?limit=1',
+			{},
+		)
+		return { status: response.status }
+	}
 
 	const values = input.values
 	if (!values || typeof values !== 'object' || Array.isArray(values)) {
