@@ -53,6 +53,12 @@ function preloadServerRouteModules(): Plugin {
 export default defineConfig({
 	root,
 	publicDir: false,
+	environments: {
+		ssr: {
+			// The prebuilt SSR bundle already reads globalThis.process.env at runtime.
+			keepProcessEnv: true,
+		},
+	},
 	define: {
 		'process.env.NODE_ENV': '"production"',
 		'process.env': 'globalThis.process.env',
