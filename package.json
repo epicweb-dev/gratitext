@@ -206,17 +206,6 @@
           "signedPayload": "url.form-sorted"
         }
       }
-    ],
-    "jobs": {
-      "send-due-texts": {
-        "entry": "./kody/jobs/send-due-texts.ts",
-        "schedule": {
-          "type": "cron",
-          "expression": "*/15 * * * *"
-        },
-        "timezone": "UTC",
-        "enabled": false
-      }
-    }
+    ]
   }
 }

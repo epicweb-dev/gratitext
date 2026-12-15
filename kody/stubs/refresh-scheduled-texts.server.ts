@@ -12,3 +12,15 @@ export async function refreshScheduledTexts(recipientId: string) {
 		})
 	}
 }
+
+export async function refreshScheduledTextsForUser(userId: string) {
+	try {
+		await enqueueScheduledTexts((input) => workflows.create(input), {
+			userId,
+		})
+	} catch {
+		console.error('Could not refresh GratiText scheduled texts for user', {
+			userId,
+		})
+	}
+}

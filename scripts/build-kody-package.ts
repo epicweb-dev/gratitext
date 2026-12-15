@@ -27,7 +27,6 @@ const sourcePackage = JSON.parse(
 	exports: Record<string, string>
 	kody: JsonObject & {
 		app: JsonObject
-		jobs: Record<string, JsonObject>
 	}
 }
 const outputExports: Record<string, string> = {}
@@ -62,13 +61,6 @@ const packageManifest = {
 			entry: './app.js',
 			assets: { directory: './assets', immutable: ['assets'] },
 		},
-		jobs: {
-			...sourcePackage.kody.jobs,
-			'send-due-texts': {
-				...sourcePackage.kody.jobs['send-due-texts'],
-				entry: './jobs/send-due-texts.js',
-			},
-		},
 	},
 }
 
@@ -79,11 +71,6 @@ await cp(
 )
 await cp(path.join(root, 'README.md'), path.join(dist, 'README.md'))
 await cp(path.join(root, 'AGENTS.md'), path.join(dist, 'AGENTS.md'))
-await mkdir(path.join(dist, 'jobs'), { recursive: true })
-await writeFile(
-	path.join(dist, 'jobs/send-due-texts.d.ts'),
-	'declare function sendDueTexts(): Promise<{ submitted: number; failed: number }>\nexport default sendDueTexts\n',
-)
 await mkdir(dist, { recursive: true })
 await writeFile(
 	path.join(dist, 'package.json'),

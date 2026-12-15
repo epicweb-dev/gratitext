@@ -267,3 +267,61 @@ test('opt-out and disabled SMS prevent claims and sends', async () => {
 	expect(enqueue).not.toHaveBeenCalled()
 	expect(send).not.toHaveBeenCalled()
 })
+
+test('schedules far-future slots without a cron and self-schedules the next occurrence after sending', async () => {
+	const f = await fixture()
+	const farBefore = new Date('2029-12-31T14:00:00Z') // 22 hours before slot
+	const futureWorkflows = new Map<string, ScheduledTextWorkflow>()
+	const schedule = mock(async (input: ScheduledTextWorkflow) =>
+		futureWorkflows.set(input.idempotencyKey, input),
+	)
+	const { send } = mockProviders(() =>
+		Response.json({
+			sid: 'SMchain',
+			status: 'queued',
+			error_code: null,
+			error_message: null,
+		}),
+	)
+
+	await enqueueScheduledTexts(schedule, { now: farBefore, recipientId: f.id })
+	expect(futureWorkflows.size).toBe(1)
+	const first = [...futureWorkflows.values()][0]!
+	expect(first.runAt).toBe(slot.toISOString())
+
+	const nextWorkflows = new Map<string, ScheduledTextWorkflow>()
+	const scheduleNext = mock(async (input: ScheduledTextWorkflow) =>
+		nextWorkflows.set(input.idempotencyKey, input),
+	)
+	expect(
+		await runScheduledText(first.params, slot, { scheduleNext }),
+	).toEqual({ status: 'success' })
+	expect(send).toHaveBeenCalledTimes(1)
+	// No second message queued -> schedules reminder 30 minutes before next day's slot
+	expect(nextWorkflows.size).toBe(1)
+	const next = [...nextWorkflows.values()][0]!
+	expect(next.params).toEqual({
+		recipientId: f.id,
+		messageId: null,
+		scheduledAt: '2030-01-02T12:00:00.000Z',
+	})
+	expect(next.runAt).toBe('2030-01-02T11:30:00.000Z')
+
+	// When the reminder fires at 11:30, it schedules the following day's reminder
+	const afterReminder = new Map<string, ScheduledTextWorkflow>()
+	expect(
+		await runScheduledText(next.params, new Date(next.runAt), {
+			scheduleNext: async (input) => {
+				afterReminder.set(input.idempotencyKey, input)
+			},
+		}),
+	).toEqual({ status: 'success' })
+	expect(send).toHaveBeenCalledTimes(2)
+	const dayThree = [...afterReminder.values()][0]!
+	expect(dayThree.params).toEqual({
+		recipientId: f.id,
+		messageId: null,
+		scheduledAt: '2030-01-03T12:00:00.000Z',
+	})
+	expect(dayThree.runAt).toBe('2030-01-03T11:30:00.000Z')
+})

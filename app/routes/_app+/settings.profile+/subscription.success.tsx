@@ -2,6 +2,7 @@ import { invariantResponse } from '@epic-web/invariant'
 import { redirect, type LoaderFunctionArgs } from 'react-router'
 import { requireUserId } from '#app/utils/auth.server.js'
 import { db } from '#app/utils/db.server.js'
+import { refreshScheduledTextsForUser } from '#app/utils/refresh-scheduled-texts.server.ts'
 import { getCustomerIdFromSession } from '#app/utils/stripe.server.ts'
 
 export async function loader({ request }: LoaderFunctionArgs) {
@@ -29,6 +30,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 		.set({ stripeId: customerId, updatedAt: new Date() })
 		.where('id', '=', userId)
 		.execute()
+	await refreshScheduledTextsForUser(userId)
 
 	return redirect('/settings/profile/subscription')
 }

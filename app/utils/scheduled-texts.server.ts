@@ -70,10 +70,14 @@ function windowFor(
 
 export async function enqueueScheduledTexts(
 	create: (input: ScheduledTextWorkflow) => Promise<unknown>,
-	{ now = new Date(), recipientId }: { now?: Date; recipientId?: string } = {},
+	{
+		now = new Date(),
+		recipientId,
+		userId,
+	}: { now?: Date; recipientId?: string; userId?: string } = {},
 ) {
 	if (!isSmsLive()) return { submitted: 0, failed: 0 }
-	if (!recipientId) await reconcilePendingClaims()
+	if (!recipientId && !userId) await reconcilePendingClaims()
 
 	let submitted = 0
 	let failed = 0
@@ -81,17 +85,15 @@ export async function enqueueScheduledTexts(
 	for (;;) {
 		let query = eligibleRecipients().orderBy('Recipient.id').limit(100)
 		if (recipientId) query = query.where('Recipient.id', '=', recipientId)
+		if (userId) query = query.where('Recipient.userId', '=', userId)
 		if (cursor) query = query.where('Recipient.id', '>', cursor)
 		const recipients = await query.execute()
 		for (const recipient of recipients) {
 			const window = windowFor(recipient, now)
 			if (!window) continue
 			const { prevScheduledAt, nextScheduledAt } = window
-			const nextInRange =
-				nextScheduledAt.getTime() - now.getTime() <= lookAheadMs
 			const previousInRange =
 				now.getTime() - prevScheduledAt.getTime() <= lateWindowMs
-			if (!nextInRange && !previousInRange) continue
 
 			const message = await headMessage(recipient.id)
 			const due =
@@ -99,19 +101,26 @@ export async function enqueueScheduledTexts(
 				previousInRange &&
 				message.updatedAt < prevScheduledAt &&
 				(!recipient.lastSentAt || recipient.lastSentAt < prevScheduledAt)
-			if (!due && !nextInRange) continue
-			const slot = due ? prevScheduledAt : nextScheduledAt
+
+			let slot = due ? prevScheduledAt : nextScheduledAt
 			if (
 				!message &&
 				recipient.lastRemindedAt &&
 				recipient.lastRemindedAt >= prevScheduledAt
-			)
-				continue
+			) {
+				const following = windowFor(recipient, nextScheduledAt)
+				if (!following) continue
+				slot = following.nextScheduledAt
+			}
+
 			const params = {
 				recipientId: recipient.id,
 				messageId: message?.id ?? null,
 				scheduledAt: slot.toISOString(),
 			}
+			const runAt = message
+				? new Date(Math.max(slot.getTime(), now.getTime()))
+				: new Date(Math.max(slot.getTime() - lookAheadMs, now.getTime()))
 			try {
 				await create({
 					exportName: './scheduled-text',
@@ -121,9 +130,7 @@ export async function enqueueScheduledTexts(
 						params.messageId,
 						params.scheduledAt,
 					]),
-					runAt: new Date(
-						message ? Math.max(slot.getTime(), now.getTime()) : now,
-					).toISOString(),
+					runAt: runAt.toISOString(),
 					params,
 					safeToRepeat: true,
 				})
@@ -138,10 +145,32 @@ export async function enqueueScheduledTexts(
 	}
 }
 
-export async function runScheduledText(input: ScheduledText, now = new Date()) {
+export async function runScheduledText(
+	input: ScheduledText,
+	now = new Date(),
+	{
+		scheduleNext,
+	}: { scheduleNext?: (input: ScheduledTextWorkflow) => Promise<unknown> } = {},
+) {
 	if (!isSmsLive()) return { status: 'disabled' }
 	const slot = new Date(input.scheduledAt)
 	if (!Number.isFinite(slot.getTime())) return { status: 'stale' }
+
+	async function ensureNext(advancePastSlot: boolean) {
+		if (!scheduleNext) return
+		const nextNow = advancePastSlot
+			? new Date(Math.max(now.getTime(), slot.getTime()))
+			: now
+		const scheduled = await enqueueScheduledTexts(scheduleNext, {
+			now: nextNow,
+			recipientId: input.recipientId,
+		})
+		if (scheduled.failed) {
+			throw new Error(
+				`Could not schedule next GratiText workflow for recipient ${input.recipientId}`,
+			)
+		}
+	}
 
 	// Resolve uncertain sends before even considering a new claim, including after
 	// a schedule change. An empty Twilio lookup is not permission to resend.
@@ -153,7 +182,10 @@ export async function runScheduledText(input: ScheduledText, now = new Date()) {
 			.where('recipientId', '=', input.recipientId)
 			.where('status', '=', 'pending')
 			.executeTakeFirst()
-	if (await pendingClaim()) return { status: 'pending-reconciliation' }
+	if (await pendingClaim()) {
+		await ensureNext(true)
+		return { status: 'pending-reconciliation' }
+	}
 
 	async function readCurrent() {
 		const recipient = await eligibleRecipients()
@@ -183,7 +215,10 @@ export async function runScheduledText(input: ScheduledText, now = new Date()) {
 	}
 
 	const recipient = await readCurrent()
-	if (!recipient) return { status: 'stale' }
+	if (!recipient) {
+		await ensureNext(false)
+		return { status: 'stale' }
+	}
 	const isCurrent = async (phoneNumber: string) => {
 		const current = await readCurrent()
 		return (
@@ -205,6 +240,7 @@ export async function runScheduledText(input: ScheduledText, now = new Date()) {
 				message: `Hello ${recipient.userName}, you forgot to set up a message for ${recipient.name} and the sending time is coming up.\n\nAdd a thoughtful personal message here: https://www.gratitext.app/recipients/${recipient.id}`,
 				isCurrent,
 			})
+	await ensureNext(true)
 	if (result.status === 'error' && (await pendingClaim())) {
 		return { status: 'pending-reconciliation' }
 	}

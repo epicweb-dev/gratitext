@@ -1,5 +1,9 @@
+import { workflows } from 'kody:runtime'
 import { z } from 'zod'
-import { runScheduledText } from '../app/utils/scheduled-texts.server.ts'
+import {
+	enqueueScheduledTexts,
+	runScheduledText,
+} from '../app/utils/scheduled-texts.server.ts'
 import { loadKodyConfig } from './env.ts'
 
 const inputSchema = z.object({
@@ -11,5 +15,16 @@ const inputSchema = z.object({
 export default async function scheduledText(input: unknown) {
 	const params = inputSchema.parse(input)
 	await loadKodyConfig()
-	return runScheduledText(params)
+	return runScheduledText(params, new Date(), {
+		scheduleNext: (next) => workflows.create(next),
+	})
+}
+
+export async function syncScheduledTexts() {
+	await loadKodyConfig()
+	const result = await enqueueScheduledTexts((input) => workflows.create(input))
+	if (result.failed) {
+		throw new Error('Some GratiText workflows could not be enqueued')
+	}
+	return result
 }

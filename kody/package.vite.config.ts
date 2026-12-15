@@ -53,6 +53,12 @@ function preloadServerRouteModules(): Plugin {
 export default defineConfig({
 	root,
 	publicDir: false,
+	environments: {
+		ssr: {
+			// The prebuilt SSR bundle already reads globalThis.process.env at runtime.
+			keepProcessEnv: true,
+		},
+	},
 	define: {
 		'process.env.NODE_ENV': '"production"',
 		'process.env': 'globalThis.process.env',
@@ -84,7 +90,6 @@ export default defineConfig({
 			input: {
 				app: resolve(root, 'kody/app.ts'),
 				'credential-fetch': resolve(root, 'kody/credential-fetch.ts'),
-				'jobs/send-due-texts': resolve(root, 'kody/jobs/send-due-texts.ts'),
 				'webhooks/twilio-sms': resolve(root, 'kody/webhooks/twilio-sms.ts'),
 				'twilio-sms-smoke': resolve(root, 'kody/twilio-sms-smoke.ts'),
 				migrate: resolve(root, 'kody/migrate.ts'),
