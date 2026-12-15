@@ -8,6 +8,7 @@ const ALLOWED = new Set([
 	'STRIPE_BASIC_PAYMENT_LINK',
 	'STRIPE_PREMIUM_PAYMENT_LINK',
 	'TWILIO_SID',
+	'SMS_LIVE',
 ])
 
 type ConfigSetInput = {
