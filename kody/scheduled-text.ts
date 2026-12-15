@@ -20,9 +20,13 @@ export default async function scheduledText(input: unknown) {
 	})
 }
 
-export async function syncScheduledTexts() {
+export async function syncScheduledTexts({
+	packageId,
+}: { packageId?: string } = {}) {
 	await loadKodyConfig()
-	const result = await enqueueScheduledTexts((input) => workflows.create(input))
+	const result = await enqueueScheduledTexts((input) =>
+		workflows.create(packageId ? { ...input, packageId } : input),
+	)
 	if (result.failed) {
 		throw new Error('Some GratiText workflows could not be enqueued')
 	}
