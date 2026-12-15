@@ -24,6 +24,7 @@ declare module 'kody:runtime' {
 	}>
 	export const workflows: {
 		create(input: {
+			packageId?: string
 			exportName: string
 			idempotencyKey: string
 			runAt: string | Date
