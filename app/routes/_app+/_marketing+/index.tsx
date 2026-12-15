@@ -78,20 +78,28 @@ const TRAIL_VIEWBOX = { x: -120, y: 100, width: 1336, height: 800 }
 const smileys = [
 	{
 		src: publicUrl('/images/smiley-pink.png'),
+		width: 102,
+		height: 112,
 		className:
 			'-top-8 left-[20%] w-14 md:-top-[6.25rem] md:left-[12.5%] md:w-[5.25rem]',
 	},
 	{
 		src: publicUrl('/images/smiley-lilac.png'),
+		width: 83,
+		height: 90,
 		className:
 			'-top-12 right-[32%] w-11 md:-top-[7.5rem] md:right-[15.5%] md:w-20',
 	},
 	{
 		src: publicUrl('/images/smiley-blue.png'),
+		width: 98,
+		height: 110,
 		className: 'top-7 -left-3 w-14 md:top-[7.5rem] md:-left-5 md:w-20',
 	},
 	{
 		src: publicUrl('/images/smiley-orange.png'),
+		width: 103,
+		height: 107,
 		className: '-top-2 right-0 w-14 md:top-16 md:-right-8 md:w-[5.25rem]',
 	},
 ]
@@ -281,6 +289,8 @@ export default function Index() {
 							<img
 								key={smiley.src}
 								src={smiley.src}
+								width={smiley.width}
+								height={smiley.height}
 								alt=""
 								className={cn(
 									'pointer-events-none absolute select-none',
@@ -365,21 +375,29 @@ export default function Index() {
 						{/* The sun and heart are cropped by the banner edge in the design. */}
 						<img
 							src={publicUrl('/images/cta-sun.png')}
+							width={206}
+							height={173}
 							alt=""
 							className="pointer-events-none absolute top-0 -left-6 w-[9.5rem] md:left-[4.8%] md:w-[11rem]"
 						/>
 						<img
 							src={publicUrl('/images/cta-leaves.png')}
+							width={310}
+							height={202}
 							alt=""
 							className="pointer-events-none absolute -right-4 bottom-10 w-[14rem] md:right-0 md:bottom-[8%] md:w-[16.625rem]"
 						/>
 						<img
 							src={publicUrl('/images/cta-flower.png')}
+							width={228}
+							height={193}
 							alt=""
 							className="pointer-events-none absolute -right-5 bottom-16 w-[11rem] md:top-[4.3%] md:right-[1.4%] md:bottom-auto md:w-[12.25rem]"
 						/>
 						<img
 							src={publicUrl('/images/cta-heart.png')}
+							width={206}
+							height={203}
 							alt=""
 							className="pointer-events-none absolute bottom-0 -left-6 w-[8rem] md:left-[2.9%] md:w-[11rem]"
 						/>

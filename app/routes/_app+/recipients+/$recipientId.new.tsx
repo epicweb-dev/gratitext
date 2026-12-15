@@ -10,6 +10,7 @@ import {
 	useActionData,
 } from 'react-router'
 import { createId } from '@paralleldrive/cuid2'
+import { sql } from 'kysely'
 import { z } from 'zod'
 import { ErrorList, TextareaField } from '#app/components/forms.js'
 import { ButtonLink } from '#app/components/ui/button.tsx'
@@ -22,14 +23,16 @@ import { refreshScheduledTexts } from '#app/utils/refresh-scheduled-texts.server
 import { redirectWithToast } from '#app/utils/toast.server.js'
 
 export async function loader({ request, params }: LoaderFunctionArgs) {
-	await requireUserId(request)
+	const userId = await requireUserId(request)
 	const { recipientId } = params
 	invariantResponse(recipientId, 'Invalid recipient', { status: 400 })
 	const recipient = await db
 		.selectFrom('Recipient')
 		.select(['name', 'phoneNumber'])
 		.where('id', '=', recipientId)
+		.where('userId', '=', userId)
 		.executeTakeFirst()
+	invariantResponse(recipient, 'Recipient not found', { status: 404 })
 	return json({ recipient })
 }
 
@@ -37,7 +40,7 @@ const NewMessageSchema = z.object({
 	content: z.string().min(1).max(5000),
 })
 export async function action({ request, params }: ActionFunctionArgs) {
-	await requireUserId(request)
+	const userId = await requireUserId(request)
 	const { recipientId } = params
 	invariantResponse(recipientId, 'Invalid recipient', { status: 400 })
 	const formData = await request.formData()
@@ -52,30 +55,45 @@ export async function action({ request, params }: ActionFunctionArgs) {
 	}
 
 	const data = submission.value
-	const earliestMessage = await db
-		.selectFrom('Message')
-		.select('order')
-		.where('recipientId', '=', recipientId)
-		.where('sentAt', 'is', null)
-		.orderBy('order')
-		.executeTakeFirst()
-
 	const now = new Date()
-	await db
+	const id = createId()
+	const inserted = await db
 		.insertInto('Message')
-		.values({
-			id: createId(),
-			content: data.content,
-			recipientId,
-			order: earliestMessage ? earliestMessage.order / 2 : 10000,
-			sentAt: null,
-			twilioId: null,
-			createdAt: now,
-			updatedAt: now,
-		})
-		.execute()
+		.columns([
+			'id',
+			'content',
+			'recipientId',
+			'order',
+			'createdAt',
+			'updatedAt',
+		])
+		.expression(
+			db
+				.selectFrom('Recipient')
+				.where('id', '=', recipientId)
+				.where('userId', '=', userId)
+				.select([
+					sql<string>`${id}`.as('messageId'),
+					sql<string>`${data.content}`.as('content'),
+					'Recipient.id',
+					sql<number>`coalesce((select min("order") / 2 from Message where recipientId = Recipient.id and sentAt is null), 10000)`.as(
+						'queueOrder',
+					),
+					sql<Date>`${now}`.as('createdAt'),
+					sql<Date>`${now}`.as('updatedAt'),
+				]),
+		)
+		.returning('id')
+		.executeTakeFirst()
+	if (!inserted)
+		return json(
+			{ result: submission.reply({ formErrors: ['Recipient not found'] }) },
+			{ status: 404 },
+		)
 
 	await refreshScheduledTexts(recipientId)
+	if (formData.get('inline') === 'yes')
+		return json({ result: submission.reply() })
 	return redirectWithToast(`/recipients/${recipientId}`, {
 		type: 'success',
 		title: 'Message created',

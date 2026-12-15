@@ -6,6 +6,24 @@
 @import '@fontsource/poppins/700.css';
 @import '@fontsource-variable/fraunces/full.css';
 
+@font-face {
+	font-family: 'Poppins Fallback';
+	src: local('Arial');
+	size-adjust: 113%;
+	ascent-override: 93%;
+	descent-override: 31%;
+	line-gap-override: 0%;
+}
+
+@font-face {
+	font-family: 'Fraunces Fallback';
+	src: local('Georgia');
+	size-adjust: 105%;
+	ascent-override: 93%;
+	descent-override: 25%;
+	line-gap-override: 0%;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 :root {
@@ -258,10 +276,11 @@
 
 @theme {
 	--font-sans:
-		'Poppins', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto,
-		'Helvetica Neue', Arial, sans-serif;
+		'Poppins', 'Poppins Fallback', ui-sans-serif, system-ui, -apple-system,
+		'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
 	--font-display:
-		'Fraunces Variable', ui-serif, Georgia, Cambria, 'Times New Roman', serif;
+		'Fraunces Variable', 'Fraunces Fallback', ui-serif, Georgia, Cambria,
+		'Times New Roman', serif;
 	--font-serif: var(--font-display);
 	/* Figma text styles (Fraunces headlines, Poppins body) */
 	--text-h1: 3.5rem;

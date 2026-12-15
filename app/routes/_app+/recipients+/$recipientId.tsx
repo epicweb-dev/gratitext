@@ -2,6 +2,7 @@ import {
 	Link,
 	Outlet,
 	data as json,
+	type ClientLoaderFunctionArgs,
 	type LoaderFunctionArgs,
 	type MetaFunction,
 	useLoaderData,
@@ -19,6 +20,12 @@ import { requireUserId } from '#app/utils/auth.server.js'
 import { db } from '#app/utils/db.server.js'
 import { cn } from '#app/utils/misc.tsx'
 import {
+	isInlineQueueSubmission,
+	readRecipientCache,
+	revalidateRecipientCache,
+	useSeedRecipientCache,
+} from '#app/utils/recipient-cache.ts'
+import {
 	type RecipientsOutletContext,
 	type ScheduleDisplay,
 } from './_layout.tsx'
@@ -31,25 +38,37 @@ export const handle = { pageTint: 'hero', layout: 'fill' } as const
 
 export async function loader({ params, request }: LoaderFunctionArgs) {
 	const userId = await requireUserId(request)
-	const recipient = await db
+	const row = await db
 		.selectFrom('Recipient')
-		.select(['id', 'userId', 'name', 'phoneNumber', 'verified'])
-		.where('id', '=', params.recipientId ?? '')
+		.leftJoin('OptOut', 'OptOut.phoneNumber', 'Recipient.phoneNumber')
+		.select([
+			'Recipient.id',
+			'Recipient.name',
+			'Recipient.phoneNumber',
+			'Recipient.verified',
+			'OptOut.id as optOutId',
+		])
+		.where('Recipient.id', '=', params.recipientId ?? '')
+		.where('Recipient.userId', '=', userId)
 		.executeTakeFirst()
-
-	if (!recipient || recipient.userId !== userId) {
+	if (!row) {
 		throw new Response('Not found', { status: 404 })
 	}
-	const optedOut = await db
-		.selectFrom('OptOut')
-		.select('id')
-		.where('phoneNumber', '=', recipient.phoneNumber)
-		.executeTakeFirst()
-
-	const { userId: _userId, ...recipientData } = recipient
-
-	return json({ optedOut: Boolean(optedOut), recipient: recipientData })
+	const { optOutId, ...recipient } = row
+	return json({ optedOut: Boolean(optOutId), recipient })
 }
+
+export function clientLoader({
+	serverLoader,
+	params,
+}: ClientLoaderFunctionArgs) {
+	return readRecipientCache('recipient', params.recipientId, '', () =>
+		serverLoader<typeof loader>(),
+	)
+}
+
+export const shouldRevalidate: typeof revalidateRecipientCache = (args) =>
+	isInlineQueueSubmission(args) ? false : revalidateRecipientCache(args)
 
 export const meta: MetaFunction<typeof loader> = ({ data }) => {
 	return [
@@ -61,6 +80,7 @@ export const meta: MetaFunction<typeof loader> = ({ data }) => {
 
 export default function RecipientRoute() {
 	const data = useLoaderData<typeof loader>()
+	useSeedRecipientCache('recipient', data.recipient.id, '', data)
 	const { recipients } = useOutletContext<RecipientsOutletContext>()
 	const scheduleDisplay = recipients.find(
 		(recipient) => recipient.id === data.recipient.id,

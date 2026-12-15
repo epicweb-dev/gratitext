@@ -3,6 +3,7 @@ import { ButtonLink } from '#app/components/ui/button.tsx'
 import { Icon } from '#app/components/ui/icon.tsx'
 import { type loader as rootLoader } from '#app/root.tsx'
 import { cn } from '#app/utils/misc.tsx'
+import { prefetchRecipient } from '#app/utils/recipient-cache.ts'
 import { type SEOHandle } from '#app/utils/seo.server.ts'
 import {
 	type RecipientsOutletContext,
@@ -66,7 +67,14 @@ export default function RecipientsIndexRoute() {
 									<div className="flex items-start justify-between gap-3 md:contents">
 										<Link
 											to={recipient.id}
-											prefetch="intent"
+											onPointerEnter={() => {
+												prefetchRecipient('recipient', recipient.id)
+												prefetchRecipient('thread', recipient.id)
+											}}
+											onFocus={() => {
+												prefetchRecipient('recipient', recipient.id)
+												prefetchRecipient('thread', recipient.id)
+											}}
 											className="text-foreground min-w-0 truncate text-lg font-semibold after:absolute after:inset-0 after:content-[''] md:pl-6 md:text-sm md:after:hidden"
 										>
 											{recipient.name}

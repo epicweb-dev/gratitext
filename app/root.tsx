@@ -11,6 +11,8 @@ import {
 	ScrollRestoration,
 	useLoaderData,
 } from 'react-router'
+import poppinsLatin from '@fontsource/poppins/files/poppins-latin-400-normal.woff2?url'
+import frauncesLatin from '@fontsource-variable/fraunces/files/fraunces-latin-full-normal.woff2?url'
 import { GeneralErrorBoundary } from './components/error-boundary.tsx'
 import { EpicProgress } from './components/progress-bar.tsx'
 import { useToast } from './components/toaster.tsx'
@@ -29,24 +31,51 @@ import { getTheme, type Theme } from './utils/theme.server.ts'
 import { makeTimings, time } from './utils/timing.server.ts'
 import { getToast } from './utils/toast.server.ts'
 import { publicUrl } from '#app/utils/public-url.ts'
+import {
+	revalidateAppShell,
+	useRecipientCacheScope,
+} from './utils/recipient-cache.ts'
+
+export const shouldRevalidate = revalidateAppShell
 
 export const links: LinksFunction = () => {
 	return [
 		// Preload svg sprite as a resource to avoid render blocking
 		{ rel: 'preload', href: iconsHref, as: 'image' },
+		{
+			rel: 'preload',
+			href: poppinsLatin,
+			as: 'font',
+			type: 'font/woff2',
+			crossOrigin: 'anonymous' as const,
+		},
+		{
+			rel: 'preload',
+			href: frauncesLatin,
+			as: 'font',
+			type: 'font/woff2',
+			crossOrigin: 'anonymous' as const,
+		},
 		{ rel: 'mask-icon', href: publicUrl('/favicons/mask-icon.svg') },
 		{
 			rel: 'alternate icon',
 			type: 'image/png',
 			href: publicUrl('/favicons/favicon-32x32.png'),
 		},
-		{ rel: 'apple-touch-icon', href: publicUrl('/favicons/apple-touch-icon.png') },
+		{
+			rel: 'apple-touch-icon',
+			href: publicUrl('/favicons/apple-touch-icon.png'),
+		},
 		{
 			rel: 'manifest',
 			href: publicUrl('/site.webmanifest'),
 			crossOrigin: 'use-credentials',
 		} as const, // necessary to make typescript happy
-		{ rel: 'icon', type: 'image/svg+xml', href: publicUrl('/favicons/favicon.svg') },
+		{
+			rel: 'icon',
+			type: 'image/svg+xml',
+			href: publicUrl('/favicons/favicon.svg'),
+		},
 		{ rel: 'stylesheet', href: tailwindStyleSheetUrl },
 	].filter(Boolean)
 }
@@ -83,11 +112,7 @@ export async function loader({ request }: LoaderFunctionArgs) {
 							.selectFrom('Role')
 							.innerJoin('_RoleToUser', '_RoleToUser.A', 'Role.id')
 							.leftJoin('_PermissionToRole', '_PermissionToRole.B', 'Role.id')
-							.leftJoin(
-								'Permission',
-								'Permission.id',
-								'_PermissionToRole.A',
-							)
+							.leftJoin('Permission', 'Permission.id', '_PermissionToRole.A')
 							.select([
 								'Role.id as roleId',
 								'Role.name as roleName',
@@ -211,6 +236,7 @@ function App() {
 	const nonce = useNonce()
 	const theme = useTheme()
 	const allowIndexing = data.ENV.ALLOW_INDEXING !== 'false'
+	useRecipientCacheScope(data.user?.id, data.requestInfo.hints.timeZone ?? '')
 	useToast(data.toast)
 
 	return (

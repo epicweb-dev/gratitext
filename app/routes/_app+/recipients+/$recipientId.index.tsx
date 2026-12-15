@@ -13,6 +13,7 @@ import {
 import {
 	data as json,
 	type ActionFunctionArgs,
+	type ClientLoaderFunctionArgs,
 	type LoaderFunctionArgs,
 	Link,
 	useFetcher,
@@ -36,6 +37,13 @@ import { Icon } from '#app/components/ui/icon.tsx'
 import { StatusButton } from '#app/components/ui/status-button.js'
 import { requireUserId } from '#app/utils/auth.server.ts'
 import { getHints } from '#app/utils/client-hints.js'
+import {
+	fetchRecipientResource,
+	prefetchRecipient,
+	readRecipientCache,
+	revalidateRecipientCache,
+	useSeedRecipientCache,
+} from '#app/utils/recipient-cache.ts'
 import { CronParseError, getSendTime } from '#app/utils/cron.server.js'
 import { db } from '#app/utils/db.server.ts'
 import { formatThreadDate, formatThreadTime } from '#app/utils/format-date.ts'
@@ -44,96 +52,13 @@ import { refreshScheduledTexts } from '#app/utils/refresh-scheduled-texts.server
 import { getSubscriptionTier } from '#app/utils/stripe.server.ts'
 import { sendTextToRecipient } from '#app/utils/text.server.js'
 import { createToastHeaders } from '#app/utils/toast.server.js'
+import { getHistory, type loadHistory } from './__history.server.ts'
 
 type LoaderData = Awaited<ReturnType<typeof loader>>['data']
 type FutureMessage = LoaderData['futureMessages'][number]
 
-const PAST_MESSAGES_PER_PAGE = 30
 /** Mirrors the per-day send allowance enforced in `sendTextToRecipient`. */
 const DAILY_SEND_LIMIT = { none: 0, basic: 1, premium: 10 } as const
-
-function parseDateValue(value: string) {
-	if (!value) return null
-	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-	if (!match) return null
-	const year = Number(match[1])
-	const month = Number(match[2])
-	const day = Number(match[3])
-	if (!year || !month || !day) return null
-	return { year, month, day }
-}
-
-function getStartDate(value: string, timeZone: string) {
-	const parts = parseDateValue(value)
-	if (!parts) return null
-	try {
-		const start = getDateInTimeZone(
-			parts.year,
-			parts.month,
-			parts.day,
-			timeZone,
-		)
-		return Number.isNaN(start.getTime()) ? null : start
-	} catch {
-		return null
-	}
-}
-
-function getEndDate(value: string, timeZone: string) {
-	const parts = parseDateValue(value)
-	if (!parts) return null
-	try {
-		const nextDay = new Date(
-			Date.UTC(parts.year, parts.month - 1, parts.day + 1),
-		)
-		const end = getDateInTimeZone(
-			nextDay.getUTCFullYear(),
-			nextDay.getUTCMonth() + 1,
-			nextDay.getUTCDate(),
-			timeZone,
-		)
-		return Number.isNaN(end.getTime()) ? null : end
-	} catch {
-		return null
-	}
-}
-
-function getDateInTimeZone(
-	year: number,
-	month: number,
-	day: number,
-	timeZone: string,
-) {
-	const utcDate = new Date(Date.UTC(year, month - 1, day))
-	const offset = getTimeZoneOffset(utcDate, timeZone)
-	return new Date(utcDate.getTime() - offset)
-}
-
-function getTimeZoneOffset(date: Date, timeZone: string) {
-	const formatter = new Intl.DateTimeFormat('en-US', {
-		timeZone,
-		year: 'numeric',
-		month: '2-digit',
-		day: '2-digit',
-		hour: '2-digit',
-		minute: '2-digit',
-		second: '2-digit',
-		hourCycle: 'h23',
-	})
-	const parts = formatter.formatToParts(date)
-	const values = Object.fromEntries(
-		parts.map(({ type, value }) => [type, value]),
-	)
-	const asUTC = Date.UTC(
-		Number(values.year),
-		Number(values.month) - 1,
-		Number(values.day),
-		Number(values.hour),
-		Number(values.minute),
-		Number(values.second),
-	)
-	return asUTC - date.getTime()
-}
 
 export async function loader({ params, request }: LoaderFunctionArgs) {
 	const userId = await requireUserId(request)
@@ -142,30 +67,60 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 	const searchQuery = url.searchParams.get('search') ?? ''
 	const startDateFilter = url.searchParams.get('startDate') ?? ''
 	const endDateFilter = url.searchParams.get('endDate') ?? ''
-	const cursor = url.searchParams.get('cursor')
 	const recipient = await db
 		.selectFrom('Recipient')
-		.select(['id', 'scheduleCron', 'timeZone', 'userId', 'phoneNumber'])
-		.where('id', '=', params.recipientId ?? '')
+		.leftJoin('OptOut', 'OptOut.phoneNumber', 'Recipient.phoneNumber')
+		.innerJoin('User', 'User.id', 'Recipient.userId')
+		.select([
+			'Recipient.id',
+			'Recipient.scheduleCron',
+			'Recipient.timeZone',
+			'Recipient.phoneNumber',
+			'OptOut.id as optOut',
+			'User.stripeId',
+		])
+		.where('Recipient.id', '=', params.recipientId ?? '')
+		.where('Recipient.userId', '=', userId)
 		.executeTakeFirst()
 
-	if (!recipient || recipient.userId !== userId) {
+	if (!recipient) {
 		throw new Response('Not found', { status: 404 })
 	}
 
-	const [optOut, user] = await Promise.all([
-		db
-			.selectFrom('OptOut')
-			.select('id')
-			.where('phoneNumber', '=', recipient.phoneNumber)
-			.executeTakeFirst(),
-		db
-			.selectFrom('User')
-			.select('stripeId')
-			.where('id', '=', userId)
-			.executeTakeFirstOrThrow(),
+	const { optOut, stripeId, ...recipientProps } = recipient
+	const displayTimeZone = hints.timeZone || recipient.timeZone
+	const [history, messages, sendNow] = await Promise.all([
+		getHistory(recipient.id, displayTimeZone, url.searchParams),
+		getFutureMessages(recipient.id),
+		getSendPolicy(userId, stripeId),
 	])
-	const subscriptionTier = await getSubscriptionTier(user.stripeId)
+	return json({
+		...history,
+		optedOut: Boolean(optOut),
+		recipient: recipientProps,
+		sendNow,
+		searchQuery,
+		startDateFilter,
+		endDateFilter,
+		cronError: (() => {
+			try {
+				getSendTime(recipient.scheduleCron, { tz: recipient.timeZone }, 0)
+				return null
+			} catch (error) {
+				return error instanceof CronParseError ? error.message : 'Invalid cron'
+			}
+		})(),
+		futureMessages: formatFutureMessages(
+			messages,
+			recipientProps,
+			Boolean(optOut),
+			displayTimeZone,
+		),
+	})
+}
+
+async function getSendPolicy(userId: string, stripeId: string | null) {
+	const subscriptionTier = await getSubscriptionTier(stripeId)
 	const dailyLimit = DAILY_SEND_LIMIT[subscriptionTier]
 	const sentInLastDay = dailyLimit
 		? Number(
@@ -184,144 +139,81 @@ export async function loader({ params, request }: LoaderFunctionArgs) {
 				).count,
 			)
 		: 0
-	const sendNow: { disabled: boolean; reason: string | null } =
-		subscriptionTier === 'none'
-			? { disabled: true, reason: 'Subscribe to send messages' }
-			: sentInLastDay >= dailyLimit
-				? { disabled: true, reason: "Today's limit reached" }
-				: { disabled: false, reason: null }
-
-	const startDate = getStartDate(
-		startDateFilter,
-		hints.timeZone ?? recipient.timeZone,
-	)
-	const endDate = getEndDate(
-		endDateFilter,
-		hints.timeZone ?? recipient.timeZone,
-	)
-	const sentAtFilter =
-		startDate || endDate
-			? {
-					...(startDate ? { gte: startDate } : {}),
-					...(endDate ? { lt: endDate } : {}),
-				}
-			: { not: null }
-	let pastQuery = db
-		.selectFrom('Message')
-		.select(['id', 'content', 'sentAt'])
-		.where('recipientId', '=', params.recipientId ?? '')
-		.where('sentAt', 'is not', null)
-	if (startDate) pastQuery = pastQuery.where('sentAt', '>=', startDate)
-	if (endDate) pastQuery = pastQuery.where('sentAt', '<', endDate)
-	if (searchQuery) {
-		pastQuery = pastQuery.where('content', 'like', `%${searchQuery}%`)
-	}
-	if (cursor) {
-		const cursorMessage = await db
-			.selectFrom('Message')
-			.select(['id', 'sentAt'])
-			.where('id', '=', cursor)
-			.executeTakeFirst()
-		if (cursorMessage?.sentAt) {
-			pastQuery = pastQuery.where((eb) =>
-				eb.or([
-					eb('sentAt', '<', cursorMessage.sentAt!),
-					eb.and([
-						eb('sentAt', '=', cursorMessage.sentAt!),
-						eb('id', '<', cursorMessage.id),
-					]),
-				]),
-			)
-		}
-	}
-	const pastMessages = await pastQuery
-		.orderBy('sentAt', 'desc')
-		.orderBy('id', 'desc')
-		.limit(PAST_MESSAGES_PER_PAGE + 1)
-		.execute()
-	const hasMorePast = pastMessages.length > PAST_MESSAGES_PER_PAGE
-	const pastPageMessages = hasMorePast
-		? pastMessages.slice(0, PAST_MESSAGES_PER_PAGE)
-		: pastMessages
-	const nextCursor = hasMorePast
-		? pastPageMessages[pastPageMessages.length - 1]?.id
-		: null
-
-	const { userId: _userId, ...recipientProps } = recipient
-	const displayTimeZone = hints.timeZone || recipient.timeZone
-	const messages = await getFutureMessages(params.recipientId ?? '')
-
-	return json({
-		optedOut: Boolean(optOut),
-		recipient: recipientProps,
-		sendNow,
-		searchQuery,
-		startDateFilter,
-		endDateFilter,
-		nextCursor,
-		cronError: (() => {
-			try {
-				getSendTime(recipient.scheduleCron, { tz: recipient.timeZone }, 0)
-				return null
-			} catch (error) {
-				return error instanceof CronParseError ? error.message : 'Invalid cron'
-			}
-		})(),
-		futureMessages: messages
-			.sort((m1, m2) => m1.order - m2.order)
-			.map((m, i, arr) => {
-				const base = {
-					id: m.id,
-					content: m.content,
-					order: m.order,
-					earlierOrder: null,
-					laterOrder: null,
-					sendAtDisplay: null as string | null,
-					sendAtTime: null as string | null,
-				}
-				if (optOut) return base
-
-				try {
-					const lastItem = arr[arr.length - 1]
-					const oneBefore = arr[i - 1]?.order ?? 0
-					const twoBefore = arr[i - 2]?.order ?? 0
-					const oneAfter = arr[i + 1]?.order ?? (lastItem?.order ?? 0) + 1
-					const twoAfter = arr[i + 2]?.order ?? (lastItem?.order ?? 0) + 1
-					const isFirst = i === 0
-					const isLast = i === arr.length - 1
-					const earlierOrder = isFirst ? null : (oneBefore + twoBefore) / 2
-					const laterOrder = isLast ? null : (oneAfter + twoAfter) / 2
-					const sendAt = getSendTime(
-						recipient.scheduleCron,
-						{ tz: recipient.timeZone },
-						i,
-					)
-					return {
-						...base,
-						earlierOrder,
-						laterOrder,
-						sendAtDisplay: formatThreadDate(sendAt, displayTimeZone),
-						sendAtTime: formatThreadTime(sendAt, displayTimeZone),
-					}
-				} catch (error) {
-					return {
-						...base,
-						sendAtDisplay:
-							error instanceof CronParseError
-								? `Invalid cron: ${error.cronString}`
-								: 'Invalid schedule',
-					}
-				}
-			}),
-		pastMessages: pastPageMessages.map((m) => ({
-			id: m.id,
-			sentAtDisplay: formatThreadDate(m.sentAt!, displayTimeZone),
-			sentAtTime: formatThreadTime(m.sentAt!, displayTimeZone),
-			sentAtIso: m.sentAt!.toISOString(),
-			content: m.content,
-		})),
-	})
+	return subscriptionTier === 'none'
+		? { disabled: true, reason: 'Subscribe to send messages' }
+		: sentInLastDay >= dailyLimit
+			? { disabled: true, reason: "Today's limit reached" }
+			: { disabled: false, reason: null }
 }
+
+function formatFutureMessages(
+	messages: Awaited<ReturnType<typeof getFutureMessages>>,
+	recipient: { scheduleCron: string; timeZone: string },
+	optOut: boolean,
+	displayTimeZone: string,
+) {
+	return messages
+		.sort((m1, m2) => m1.order - m2.order)
+		.map((m, i, arr) => {
+			const base = {
+				id: m.id,
+				content: m.content,
+				order: m.order,
+				earlierOrder: null,
+				laterOrder: null,
+				sendAtDisplay: null as string | null,
+				sendAtTime: null as string | null,
+			}
+			if (optOut) return base
+
+			try {
+				const lastItem = arr[arr.length - 1]
+				const oneBefore = arr[i - 1]?.order ?? 0
+				const twoBefore = arr[i - 2]?.order ?? 0
+				const oneAfter = arr[i + 1]?.order ?? (lastItem?.order ?? 0) + 1
+				const twoAfter = arr[i + 2]?.order ?? (lastItem?.order ?? 0) + 1
+				const isFirst = i === 0
+				const isLast = i === arr.length - 1
+				const earlierOrder = isFirst ? null : (oneBefore + twoBefore) / 2
+				const laterOrder = isLast ? null : (oneAfter + twoAfter) / 2
+				const sendAt = getSendTime(
+					recipient.scheduleCron,
+					{ tz: recipient.timeZone },
+					i,
+				)
+				return {
+					...base,
+					earlierOrder,
+					laterOrder,
+					sendAtDisplay: formatThreadDate(sendAt, displayTimeZone),
+					sendAtTime: formatThreadTime(sendAt, displayTimeZone),
+				}
+			} catch (error) {
+				return {
+					...base,
+					sendAtDisplay:
+						error instanceof CronParseError
+							? `Invalid cron: ${error.cronString}`
+							: 'Invalid schedule',
+				}
+			}
+		})
+}
+
+export function clientLoader({
+	serverLoader,
+	params,
+	request,
+}: ClientLoaderFunctionArgs) {
+	return readRecipientCache(
+		'thread',
+		params.recipientId,
+		new URL(request.url).search,
+		() => serverLoader<typeof loader>(),
+	)
+}
+
+export const shouldRevalidate = revalidateRecipientCache
 
 async function getFutureMessages(recipientId: string) {
 	const messages: Array<{
@@ -393,7 +285,11 @@ export async function action({ request, params }: ActionFunctionArgs) {
 }
 
 const SendMessageSchema = z.object({ id: z.string() })
-async function sendMessageAction({ formData, userId }: MessageActionArgs) {
+async function sendMessageAction({
+	formData,
+	userId,
+	recipientId,
+}: MessageActionArgs) {
 	const submission = parseWithZod(formData, {
 		schema: SendMessageSchema,
 	})
@@ -426,6 +322,7 @@ async function sendMessageAction({ formData, userId }: MessageActionArgs) {
 		.innerJoin('Recipient', 'Recipient.id', 'Message.recipientId')
 		.select(['Message.id', 'Recipient.id as recipientId'])
 		.where('Message.id', '=', data.id)
+		.where('Message.recipientId', '=', recipientId)
 		.where('Recipient.userId', '=', userId)
 		.executeTakeFirst()
 	if (!message) {
@@ -458,7 +355,11 @@ async function sendMessageAction({ formData, userId }: MessageActionArgs) {
 }
 
 const DeleteMessageSchema = z.object({ id: z.string() })
-async function deleteMessageAction({ formData, recipientId }: MessageActionArgs) {
+async function deleteMessageAction({
+	formData,
+	recipientId,
+	userId,
+}: MessageActionArgs) {
 	const submission = parseWithZod(formData, {
 		schema: DeleteMessageSchema,
 	})
@@ -470,7 +371,25 @@ async function deleteMessageAction({ formData, recipientId }: MessageActionArgs)
 	}
 
 	const data = submission.value
-	await db.deleteFrom('Message').where('id', '=', data.id).execute()
+	const deleted = await db
+		.deleteFrom('Message')
+		.where('id', '=', data.id)
+		.where('recipientId', '=', recipientId)
+		.where('sentAt', 'is', null)
+		.where(
+			'recipientId',
+			'in',
+			db.selectFrom('Recipient').select('id').where('userId', '=', userId),
+		)
+		.returning('id')
+		.executeTakeFirst()
+	if (!deleted)
+		return json(
+			{
+				result: submission.reply({ formErrors: ['Queued message not found'] }),
+			},
+			{ status: 404 },
+		)
 	await refreshScheduledTexts(recipientId)
 	return json({ result: submission.reply() }, { status: 200 })
 }
@@ -479,7 +398,11 @@ const UpdateMessageContentSchema = z.object({
 	id: z.string(),
 	content: z.string().min(1).max(5000),
 })
-async function updateMessageContentAction({ formData }: MessageActionArgs) {
+async function updateMessageContentAction({
+	formData,
+	recipientId,
+	userId,
+}: MessageActionArgs) {
 	const submission = parseWithZod(formData, {
 		schema: UpdateMessageContentSchema,
 	})
@@ -491,11 +414,26 @@ async function updateMessageContentAction({ formData }: MessageActionArgs) {
 	}
 
 	const data = submission.value
-	await db
+	const updated = await db
 		.updateTable('Message')
 		.set({ content: data.content, updatedAt: new Date() })
 		.where('id', '=', data.id)
-		.execute()
+		.where('recipientId', '=', recipientId)
+		.where('sentAt', 'is', null)
+		.where(
+			'recipientId',
+			'in',
+			db.selectFrom('Recipient').select('id').where('userId', '=', userId),
+		)
+		.returning('id')
+		.executeTakeFirst()
+	if (!updated)
+		return json(
+			{
+				result: submission.reply({ formErrors: ['Queued message not found'] }),
+			},
+			{ status: 404 },
+		)
 	return json({ result: submission.reply() }, { status: 200 })
 }
 
@@ -503,7 +441,11 @@ const UpdateMessageOrderSchema = z.object({
 	id: z.string(),
 	order: z.number().min(0),
 })
-async function updateMessageOrderAction({ formData, recipientId }: MessageActionArgs) {
+async function updateMessageOrderAction({
+	formData,
+	recipientId,
+	userId,
+}: MessageActionArgs) {
 	const submission = parseWithZod(formData, {
 		schema: UpdateMessageOrderSchema,
 	})
@@ -515,11 +457,26 @@ async function updateMessageOrderAction({ formData, recipientId }: MessageAction
 	}
 
 	const data = submission.value
-	await db
+	const updated = await db
 		.updateTable('Message')
 		.set({ order: data.order, updatedAt: new Date() })
 		.where('id', '=', data.id)
-		.execute()
+		.where('recipientId', '=', recipientId)
+		.where('sentAt', 'is', null)
+		.where(
+			'recipientId',
+			'in',
+			db.selectFrom('Recipient').select('id').where('userId', '=', userId),
+		)
+		.returning('id')
+		.executeTakeFirst()
+	if (!updated)
+		return json(
+			{
+				result: submission.reply({ formErrors: ['Queued message not found'] }),
+			},
+			{ status: 404 },
+		)
 	await refreshScheduledTexts(recipientId)
 	return json({ result: submission.reply() }, { status: 200 })
 }
@@ -562,8 +519,22 @@ export default function RecipientRoute() {
 	const shouldClearMessageInput = useRef(false)
 	const [draft, setDraft] = useState('')
 	const [searchParams] = useSearchParams()
-	const loadMoreFetcher = useFetcher<typeof loader>()
-	const loadMoreData = loadMoreFetcher.data ?? null
+	const search = searchParams.toString()
+	useSeedRecipientCache('thread', data.recipient.id, search, data)
+	const threadKey = JSON.stringify([
+		data.recipient.id,
+		data.searchQuery,
+		data.startDateFilter,
+		data.endDateFilter,
+	])
+	const currentThreadRef = useRef(threadKey)
+	const pendingHistoryRef = useRef<object | null>(null)
+	const [isLoadingMore, setLoadingMore] = useState(false)
+	const [historyError, setHistoryError] = useState(false)
+	const pendingContent =
+		newMessageFetcher.state === 'submitting'
+			? newMessageFetcher.formData?.get('content')
+			: null
 	const [pastMessages, setPastMessages] = useState(data.pastMessages)
 	const [pastNextCursor, setPastNextCursor] = useState(data.nextCursor)
 	const [scrollContainer, setScrollContainer] = useState<HTMLDivElement | null>(
@@ -571,7 +542,6 @@ export default function RecipientRoute() {
 	)
 	const pendingScrollRef = useRef<{ height: number; top: number } | null>(null)
 	const shouldScrollToBottomRef = useRef(true)
-	const isLoadingMore = loadMoreFetcher.state !== 'idle'
 	const pastMessagesForDisplay = useMemo(
 		() => [...pastMessages].reverse(),
 		[pastMessages],
@@ -585,54 +555,42 @@ export default function RecipientRoute() {
 		if (!shouldClearMessageInput.current) return
 
 		const hasErrors = Boolean(newMessageFetcher.data?.result?.error)
-		if (!hasErrors && newMessageInputRef.current) {
+		if (
+			!hasErrors &&
+			newMessageInputRef.current &&
+			newMessageFetcher.data?.result
+		) {
 			newMessageInputRef.current.value = ''
 			setDraft('')
 		}
 		shouldClearMessageInput.current = false
 	}, [newMessageFetcher.state, newMessageFetcher.data])
 
-	useEffect(() => {
-		setPastMessages(data.pastMessages)
-		setPastNextCursor(data.nextCursor)
-		pendingScrollRef.current = null
-		shouldScrollToBottomRef.current = true
-	}, [
-		data.pastMessages,
-		data.nextCursor,
-		data.searchQuery,
-		data.startDateFilter,
-		data.endDateFilter,
-		data.recipient.phoneNumber,
-	])
+	useLayoutEffect(() => {
+		if (currentThreadRef.current !== threadKey) {
+			currentThreadRef.current = threadKey
+			pendingHistoryRef.current = null
+			pendingScrollRef.current = null
+			shouldScrollToBottomRef.current = true
+			setLoadingMore(false)
+			setHistoryError(false)
+			setPastMessages(data.pastMessages)
+			setPastNextCursor(data.nextCursor)
+		} else {
+			const ids = new Set(data.pastMessages.map((message) => message.id))
+			setPastMessages((previous) => [
+				...data.pastMessages,
+				...previous.filter((message) => !ids.has(message.id)),
+			])
+		}
+	}, [data.pastMessages, data.nextCursor, threadKey])
 
 	useEffect(() => {
-		if (!loadMoreData) return
-		if (
-			loadMoreData.recipient.phoneNumber !== data.recipient.phoneNumber ||
-			loadMoreData.searchQuery !== data.searchQuery ||
-			loadMoreData.startDateFilter !== data.startDateFilter ||
-			loadMoreData.endDateFilter !== data.endDateFilter
-		) {
-			return
-		}
-		if (loadMoreData.pastMessages.length) {
-			setPastMessages((prev) => {
-				const existingIds = new Set(prev.map((message) => message.id))
-				const newMessages = loadMoreData.pastMessages.filter(
-					(message) => !existingIds.has(message.id),
-				)
-				return newMessages.length ? [...prev, ...newMessages] : prev
-			})
-		}
-		setPastNextCursor(loadMoreData.nextCursor)
-	}, [
-		loadMoreData,
-		data.recipient.phoneNumber,
-		data.searchQuery,
-		data.startDateFilter,
-		data.endDateFilter,
-	])
+		if (!pastNextCursor) return
+		const params = new URLSearchParams(search)
+		params.set('cursor', pastNextCursor)
+		prefetchRecipient('history', data.recipient.id, params.toString())
+	}, [data.recipient.id, pastNextCursor, search])
 
 	useLayoutEffect(() => {
 		const container = scrollContainer
@@ -650,30 +608,60 @@ export default function RecipientRoute() {
 	}, [pastMessages, scrollContainer])
 
 	const handleScroll = useCallback(
-		(container: HTMLDivElement) => {
+		async (container: HTMLDivElement) => {
 			if (container.scrollTop > 120) return
 			if (!pastNextCursor) return
 			if (shouldScrollToBottomRef.current) return
-			if (loadMoreFetcher.state !== 'idle') return
+			if (pendingHistoryRef.current) return
 
 			const params = new URLSearchParams(searchParams)
 			params.set('cursor', pastNextCursor)
-			// Without `index`, React Router sends the fetch to the parent
-			// `$recipientId` layout loader, which has no past messages.
-			params.set('index', '')
-			pendingScrollRef.current = {
-				height: container.scrollHeight,
-				top: container.scrollTop,
+			const operation = {}
+			pendingHistoryRef.current = operation
+			setLoadingMore(true)
+			setHistoryError(false)
+			try {
+				const query = params.toString()
+				const page = await readRecipientCache(
+					'history',
+					data.recipient.id,
+					query,
+					() =>
+						fetchRecipientResource<Awaited<ReturnType<typeof loadHistory>>>(
+							'history',
+							data.recipient.id,
+							query,
+						),
+				)
+				if (pendingHistoryRef.current !== operation) return
+				pendingScrollRef.current = {
+					height: container.scrollHeight,
+					top: container.scrollTop,
+				}
+				setPastMessages((previous) => {
+					const ids = new Set(previous.map((message) => message.id))
+					return [
+						...previous,
+						...page.pastMessages.filter((message) => !ids.has(message.id)),
+					]
+				})
+				setPastNextCursor(page.nextCursor)
+			} catch {
+				if (pendingHistoryRef.current === operation) setHistoryError(true)
+			} finally {
+				if (pendingHistoryRef.current === operation) {
+					pendingHistoryRef.current = null
+					setLoadingMore(false)
+				}
 			}
-			void loadMoreFetcher.load(`?${params.toString()}`)
 		},
-		[pastNextCursor, loadMoreFetcher, searchParams],
+		[data.recipient.id, pastNextCursor, searchParams],
 	)
 
 	useEffect(() => {
 		const container = scrollContainer
 		if (!container) return
-		const onScroll = () => handleScroll(container)
+		const onScroll = () => void handleScroll(container)
 		container.addEventListener('scroll', onScroll, { passive: true })
 		return () => {
 			container.removeEventListener('scroll', onScroll)
@@ -684,7 +672,8 @@ export default function RecipientRoute() {
 		data.searchQuery || data.startDateFilter || data.endDateFilter,
 	)
 	const hasPastMessages = pastMessagesForDisplay.length > 0
-	const hasFutureMessages = data.futureMessages.length > 0
+	const hasFutureMessages =
+		data.futureMessages.length > 0 || typeof pendingContent === 'string'
 	const hasAnyMessages = hasPastMessages || hasFutureMessages
 	const hasDraft = draft.trim().length > 0
 	const newMessageErrors = newMessageFetcher.data?.result?.error
@@ -710,16 +699,20 @@ export default function RecipientRoute() {
 				) : null}
 				{hasAnyMessages ? (
 					<>
-						{pastNextCursor ? (
+						{
 							<p
 								aria-live="polite"
-								className="text-subtle-foreground mb-4 text-center text-xs"
+								className="text-subtle-foreground mb-4 min-h-4 text-center text-xs"
 							>
-								{isLoadingMore
-									? 'Loading earlier messages…'
-									: 'Scroll up to load earlier messages'}
+								{historyError
+									? 'Could not load earlier messages. Scroll to retry.'
+									: isLoadingMore
+										? 'Loading earlier messages…'
+										: pastNextCursor
+											? 'Scroll up to load earlier messages'
+											: null}
 							</p>
-						) : null}
+						}
 						<ul className="flex flex-col gap-3 pb-4 md:items-end md:gap-4">
 							{pastMessagesForDisplay.map((m) => (
 								<li
@@ -746,6 +739,18 @@ export default function RecipientRoute() {
 									<p className="whitespace-pre-wrap">{m.content}</p>
 								</li>
 							))}
+							{typeof pendingContent === 'string' ? (
+								<li
+									aria-live="polite"
+									className={cn(
+										bubbleClassName,
+										'bg-scheduled text-scheduled-foreground',
+									)}
+								>
+									<span className="text-sm">Adding to queue…</span>
+									<p className="whitespace-pre-wrap">{pendingContent}</p>
+								</li>
+							) : null}
 							{data.futureMessages.map((m) => (
 								<MessageForms key={m.id} message={m} sendNow={data.sendNow} />
 							))}
@@ -771,6 +776,7 @@ export default function RecipientRoute() {
 			</div>
 			<div className="shrink-0 pt-2 pb-4 md:pb-6">
 				<newMessageFetcher.Form method="POST" action="new">
+					<input type="hidden" name="inline" value="yes" />
 					<label htmlFor="new-message" className="sr-only">
 						Add a new message
 					</label>
@@ -786,6 +792,7 @@ export default function RecipientRoute() {
 								placeholder="Aa"
 								rows={1}
 								required
+								readOnly={isCreating}
 								enterKeyHint="enter"
 								aria-keyshortcuts="Control+Enter Meta+Enter"
 								onInput={(event) => setDraft(event.currentTarget.value)}
@@ -793,6 +800,7 @@ export default function RecipientRoute() {
 									if (
 										event.key === 'Enter' &&
 										(event.metaKey || event.ctrlKey) &&
+										!isCreating &&
 										!event.nativeEvent.isComposing
 									) {
 										event.preventDefault()
@@ -868,6 +876,7 @@ function MessageForms({
 	const textareaProps = getTextareaProps(updateContentFields.content)
 	const hasEdits = currentContent !== message.content
 	const showSaveButton = hasEdits || updateIsPending
+	const isPending = updateIsPending || sendIsPending || deleteIsPending
 
 	useEffect(() => {
 		if (confirmDelete) {
@@ -922,6 +931,7 @@ function MessageForms({
 				className={cn(
 					bubbleClassName,
 					'bg-scheduled text-scheduled-foreground gap-2 pt-2.5 md:pt-3',
+					deleteIsPending && 'opacity-65',
 				)}
 			>
 				<div className="flex items-center justify-between gap-3 text-sm">
@@ -935,21 +945,24 @@ function MessageForms({
 						<span>{scheduleLabel}</span>
 					</p>
 					<div className="-mr-3 flex shrink-0 items-center gap-0.5">
-						{showSaveButton ? (
-							<StatusButton
-								form={updateContentForm.id}
-								status={updateIsPending ? 'pending' : 'idle'}
-								className="h-9 w-9 gap-0 text-current"
-								size="icon"
-								variant="ghost-inverse"
-								type="submit"
-								name="intent"
-								value={updateMessageContentActionIntent}
-							>
-								<Icon name="check" size="sm" />
-								<span className="sr-only">Save</span>
-							</StatusButton>
-						) : null}
+						<div className="h-9 w-9">
+							{showSaveButton ? (
+								<StatusButton
+									form={updateContentForm.id}
+									status={updateIsPending ? 'pending' : 'idle'}
+									className="h-9 w-9 gap-0 text-current"
+									size="icon"
+									variant="ghost-inverse"
+									type="submit"
+									disabled={isPending}
+									name="intent"
+									value={updateMessageContentActionIntent}
+								>
+									<Icon name="check" size="sm" />
+									<span className="sr-only">Save</span>
+								</StatusButton>
+							) : null}
+						</div>
 						<DropdownMenu
 							onOpenChange={(open) => {
 								if (!open) setConfirmDelete(false)
@@ -961,6 +974,7 @@ function MessageForms({
 									size="icon"
 									className="h-9 w-9 text-current hover:bg-white/15"
 									aria-label="Message actions"
+									disabled={isPending}
 								>
 									<Icon name="dots-horizontal" size="sm" />
 								</Button>
@@ -1026,6 +1040,15 @@ function MessageForms({
 						</DropdownMenu>
 					</div>
 				</div>
+				<p aria-live="polite" className="min-h-4 text-xs">
+					{sendIsPending
+						? 'Sending…'
+						: deleteIsPending
+							? 'Deleting…'
+							: updateIsPending
+								? 'Saving…'
+								: null}
+				</p>
 				<updateContentFetcher.Form
 					method="POST"
 					{...getFormProps(updateContentForm)}
@@ -1045,6 +1068,7 @@ function MessageForms({
 							}}
 							ref={textareaRef}
 							rows={1}
+							readOnly={isPending}
 							className="text-scheduled-foreground placeholder:text-scheduled-foreground/70 focus-visible:ring-scheduled-foreground/60 block w-full resize-none overflow-hidden rounded-lg bg-transparent px-1 text-base leading-relaxed focus-visible:ring-2 focus-visible:outline-none"
 						/>
 					</GrowWrap>

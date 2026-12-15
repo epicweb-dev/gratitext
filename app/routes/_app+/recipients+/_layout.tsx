@@ -1,6 +1,7 @@
 import {
 	data as json,
 	Link,
+	type ClientLoaderFunctionArgs,
 	type LoaderFunctionArgs,
 	Outlet,
 	useLoaderData,
@@ -19,6 +20,11 @@ import {
 	PREV_SCHEDULE_SENTINEL_DATE,
 } from '#app/utils/schedule-constants.server.ts'
 import { getSubscriptionTier } from '#app/utils/stripe.server.ts'
+import {
+	readRecipientCache,
+	revalidateRecipientCache,
+	useSeedRecipientCache,
+} from '#app/utils/recipient-cache.ts'
 
 function formatScheduleDisplay(date: Date, timeZone: string) {
 	const formatter = new Intl.DateTimeFormat('en-US', {
@@ -55,18 +61,21 @@ const pageSize = 500
 export async function loader({ request }: LoaderFunctionArgs) {
 	const userId = await requireUserId(request)
 
-	const recipients = await getRecipientPages(userId)
-	const recipientIds = recipients.map((recipient) => recipient.id)
-	const messageCounts = recipientIds.length
-		? (
-				await db.executeQuery<{ recipientId: string; unsentCount: number }>(
-					CompiledQuery.raw(
-						'SELECT recipientId, CAST(COUNT(*) AS INTEGER) AS unsentCount FROM Message INDEXED BY message_unsent_by_recipient WHERE sentAt IS NULL AND recipientId IN (SELECT value FROM json_each(?)) GROUP BY recipientId',
-						[JSON.stringify(recipientIds)],
-					),
-				)
-			).rows
-		: []
+	const [recipients, { rows: messageCounts }, user] = await Promise.all([
+		getRecipientPages(userId),
+		db.executeQuery<{ recipientId: string; unsentCount: number }>(
+			CompiledQuery.raw(
+				'SELECT recipientId, CAST(COUNT(*) AS INTEGER) AS unsentCount FROM Message INDEXED BY message_unsent_by_recipient WHERE sentAt IS NULL AND recipientId IN (SELECT id FROM Recipient WHERE userId = ?) GROUP BY recipientId',
+				[userId],
+			),
+		),
+		db
+			.selectFrom('User')
+			.select('stripeId')
+			.where('id', '=', userId)
+			.executeTakeFirstOrThrow(),
+	])
+	const tierPromise = getSubscriptionTier(user.stripeId)
 	const messageCountByRecipientId = new Map(
 		messageCounts.map((row) => [row.recipientId, Number(row.unsentCount ?? 0)]),
 	)
@@ -189,14 +198,33 @@ export async function loader({ request }: LoaderFunctionArgs) {
 		return { ...rest, scheduleDisplay }
 	})
 
-	const user = await db
-		.selectFrom('User')
-		.select('stripeId')
-		.where('id', '=', userId)
-		.executeTakeFirstOrThrow()
-	const subscriptionStatus = await getSubscriptionTier(user.stripeId)
+	const subscriptionStatus = await tierPromise
 
-	return json({ recipients: recipientsWithDisplay, subscriptionStatus })
+	return json({
+		recipients: recipientsWithDisplay.map(
+			({ prevScheduledAt: _prevScheduledAt, ...recipient }) => recipient,
+		),
+		subscriptionStatus,
+	})
+}
+
+export function clientLoader({ serverLoader }: ClientLoaderFunctionArgs) {
+	return readRecipientCache('list', undefined, '', () =>
+		serverLoader<typeof loader>(),
+	)
+}
+
+export const shouldRevalidate: typeof revalidateRecipientCache = (args) => {
+	if (
+		!args.formMethod &&
+		args.currentUrl.pathname !== args.nextUrl.pathname &&
+		[args.currentUrl, args.nextUrl].every((url) =>
+			/^\/recipients(\/|$)/.test(url.pathname),
+		)
+	) {
+		return false
+	}
+	return revalidateRecipientCache(args)
 }
 
 async function getRecipientPages(userId: string) {
@@ -241,7 +269,9 @@ export type RecipientsOutletContext = {
 }
 
 export default function RecipientsLayout() {
-	const { recipients, subscriptionStatus } = useLoaderData<typeof loader>()
+	const data = useLoaderData<typeof loader>()
+	useSeedRecipientCache('list', undefined, '', data)
+	const { recipients, subscriptionStatus } = data
 
 	return (
 		<main className="flex min-h-0 flex-grow flex-col">

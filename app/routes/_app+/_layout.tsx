@@ -30,6 +30,10 @@ import { db } from '#app/utils/db.server.ts'
 import { useFocusTrap } from '#app/utils/focus-trap.ts'
 import { cn } from '#app/utils/misc.tsx'
 import {
+	prefetchRecipient,
+	revalidateAppShell,
+} from '#app/utils/recipient-cache.ts'
+import {
 	getSubscriptionTier,
 	type SubscriptionTier,
 } from '#app/utils/stripe.server.ts'
@@ -69,6 +73,8 @@ export const headers: HeadersFunction = ({ loaderHeaders }) => {
 	}
 	return headers
 }
+
+export const shouldRevalidate = revalidateAppShell
 
 const supportEmail = 'support@gratitext.app'
 
@@ -263,7 +269,11 @@ function UserDropdown({
 						</Link>
 					</DropdownMenuItem>
 					<DropdownMenuItem asChild>
-						<Link prefetch="intent" to="/recipients">
+						<Link
+							to="/recipients"
+							onPointerEnter={() => prefetchRecipient('list')}
+							onFocus={() => prefetchRecipient('list')}
+						>
 							<Icon className="text-body-md" name="message">
 								Recipients
 							</Icon>
@@ -396,6 +406,8 @@ function MobileMenu({
 									>
 										<Link
 											to="/recipients"
+											onPointerEnter={() => prefetchRecipient('list')}
+											onFocus={() => prefetchRecipient('list')}
 											onClick={close}
 											className={mobileRowClassName}
 										>

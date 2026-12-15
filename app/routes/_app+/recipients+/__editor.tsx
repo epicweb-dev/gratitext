@@ -441,6 +441,13 @@ export function RecipientEditor({
 						</>
 					)}
 				</StatusButton>
+				<span role="status" className="sr-only">
+					{isPending
+						? recipient
+							? 'Saving changes…'
+							: 'Creating recipient…'
+						: null}
+				</span>
 			</FormActions>
 		</FormPage>
 	)
@@ -448,18 +455,29 @@ export function RecipientEditor({
 
 function VerifyForm() {
 	const fetcher = useFetcher<typeof sendVerificationAction>()
+	const isPending = fetcher.state !== 'idle'
 	return (
 		<fetcher.Form method="POST" className="shrink-0">
 			<StatusButton
 				type="submit"
 				variant="warm"
 				size="sm"
-				status={fetcher.state !== 'idle' ? 'pending' : 'idle'}
+				status={isPending ? 'pending' : 'idle'}
+				disabled={isPending}
 				name="intent"
 				value={sendVerificationActionIntent}
 			>
 				<Icon name="send" size="xs" aria-hidden="true" />
-				Verify
+				<span className="grid">
+					<span
+						className={cn('col-start-1 row-start-1', isPending && 'invisible')}
+					>
+						Verify
+					</span>
+					<span role="status" className="col-start-1 row-start-1">
+						{isPending ? 'Requesting code…' : null}
+					</span>
+				</span>
 			</StatusButton>
 		</fetcher.Form>
 	)
@@ -467,7 +485,7 @@ function VerifyForm() {
 
 function DeleteRecipient({ id }: { id: string }) {
 	const fetcher = useFetcher<typeof deleteRecipientAction>()
-	const isPending = useIsPending()
+	const isPending = fetcher.state !== 'idle'
 	const dc = useDoubleCheck({ safeDelayMs: 300 })
 	const [form] = useForm({
 		id: 'delete-recipient',
@@ -493,7 +511,16 @@ function DeleteRecipient({ id }: { id: string }) {
 					),
 				})}
 			>
-				{dc.doubleCheck ? 'Confirm delete' : 'Delete Recipient'}
+				<span className="grid">
+					<span
+						className={cn('col-start-1 row-start-1', isPending && 'invisible')}
+					>
+						{dc.doubleCheck ? 'Confirm delete' : 'Delete Recipient'}
+					</span>
+					<span role="status" className="col-start-1 row-start-1">
+						{isPending ? 'Deleting…' : null}
+					</span>
+				</span>
 			</StatusButton>
 			<ErrorList errors={form.errors} id={form.errorId} />
 		</fetcher.Form>
