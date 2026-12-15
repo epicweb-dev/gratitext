@@ -12,7 +12,14 @@ const appRateLimit = mock(
 		retryAfterSeconds: 30,
 	}),
 )
-await mock.module('kody:runtime', () => ({ kody: { appRateLimit } }))
+const twilioSign = mock(async () => 'valid-sig')
+await mock.module('kody:runtime', () => ({
+	kody: { appRateLimit },
+	credential: async (key: string) => {
+		expect(key).toBe('twilio')
+		return { sign: twilioSign }
+	},
+}))
 
 const { handleKodyFetch } = await import('../../kody/fetch.ts')
 const origin = 'https://gratitext--kentcdodds.kody.run'
@@ -157,4 +164,55 @@ test('loads config and calls the handler for an allowed write', async () => {
 	)
 	expect(response.status).toBe(200)
 	expect(calls).toEqual(['rateLimit', 'config', 'handler'])
+})
+
+test('handles POST /sms on apex host without redirecting and verifies X-Twilio-Signature', async () => {
+	twilioSign.mockClear()
+	const loadConfig = mock(async () => {})
+	const rateLimit = mock(async () => null)
+
+	const bad = await handleKodyFetch(
+		new Request(`${origin}/sms`, {
+			method: 'POST',
+			headers: {
+				'x-forwarded-host': 'gratitext.app',
+				'x-forwarded-proto': 'https',
+				'Content-Type': 'application/x-www-form-urlencoded',
+				'X-Twilio-Signature': 'wrong-sig',
+			},
+			body: 'From=%2B15551234567&Body=HELLO',
+		}),
+		{ loadConfig, serverBuild, handleRequest, rateLimit },
+	)
+	expect(bad.status).toBe(401)
+	expect(loadConfig).not.toHaveBeenCalled()
+
+	const ok = await handleKodyFetch(
+		new Request(`${origin}/sms`, {
+			method: 'POST',
+			headers: {
+				'x-forwarded-host': 'gratitext.app',
+				'x-forwarded-proto': 'https',
+				'Content-Type': 'application/x-www-form-urlencoded',
+				'X-Twilio-Signature': 'valid-sig',
+			},
+			body: 'From=%2B15551234567&Body=HELLO',
+		}),
+		{ loadConfig, serverBuild, handleRequest, rateLimit },
+	)
+	expect(ok.status).toBe(200)
+	expect(ok.headers.get('Content-Type')).toBe('text/xml')
+	expect(await ok.text()).toContain('<Response></Response>')
+	expect(loadConfig).toHaveBeenCalledTimes(1)
+	expect(twilioSign).toHaveBeenCalledWith({
+		type: 'hmac',
+		algorithm: 'hmac-sha1',
+		encoding: 'base64',
+		host: 'gratitext.app',
+		payload: {
+			type: 'url.form-sorted',
+			url: 'https://gratitext.app/sms',
+			body: 'From=%2B15551234567&Body=HELLO',
+		},
+	})
 })

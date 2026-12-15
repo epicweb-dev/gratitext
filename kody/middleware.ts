@@ -1,9 +1,70 @@
-import { kody } from 'kody:runtime'
+import { credential, kody } from 'kody:runtime'
 import { type AppLoadContext, type ServerBuild } from 'react-router'
+import { handleSmsWebhook } from '../app/utils/sms-webhook.server.ts'
 import { type KodyRequestTiming } from './request-timing.ts'
 
 const APEX_HOST = 'gratitext.app'
 const CANONICAL_HOST = `www.${APEX_HOST}`
+const SMS_HOSTS = new Set([APEX_HOST, CANONICAL_HOST])
+
+function timingSafeEqualStrings(a: string, b: string) {
+	const encoder = new TextEncoder()
+	const aBytes = encoder.encode(a)
+	const bBytes = encoder.encode(b)
+	if (aBytes.length !== bBytes.length) return false
+	let diff = 0
+	for (let i = 0; i < aBytes.length; i++) {
+		diff |= aBytes[i]! ^ bBytes[i]!
+	}
+	return diff === 0
+}
+
+async function handlePublicTwilioSms(
+	request: Request,
+	host: string,
+	url: URL,
+	loadConfig: () => Promise<unknown>,
+) {
+	if (!SMS_HOSTS.has(host)) {
+		return new Response('Invalid host', { status: 403 })
+	}
+	const signature = request.headers.get('X-Twilio-Signature')?.trim()
+	if (!signature) {
+		return new Response('Missing signature', { status: 401 })
+	}
+	const body = await request.text()
+	const proto =
+		request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim() ||
+		url.protocol.replace(':', '')
+	const publicUrl = `${proto}://${host}${url.pathname}${url.search}`
+	const twilio = await credential('twilio')
+	if (!twilio.sign) {
+		return new Response('Twilio signing unavailable', { status: 500 })
+	}
+	const expected = await twilio.sign({
+		type: 'hmac',
+		algorithm: 'hmac-sha1',
+		encoding: 'base64',
+		host,
+		payload: { type: 'url.form-sorted', url: publicUrl, body },
+	})
+	if (!timingSafeEqualStrings(signature, expected)) {
+		return new Response('Invalid signature', { status: 401 })
+	}
+	await loadConfig()
+	try {
+		return await handleSmsWebhook(
+			new Request(publicUrl, {
+				method: 'POST',
+				headers: request.headers,
+				body,
+			}),
+		)
+	} catch (error) {
+		if (error instanceof Response) return error
+		throw error
+	}
+}
 
 type RequestHandler = (
 	request: Request,
@@ -81,6 +142,14 @@ export async function handleKodyRequest(
 	const host = request.headers.get('x-forwarded-host') ?? url.host
 	const originalUrl = `${url.pathname}${url.search}`
 	const isRead = request.method === 'GET' || request.method === 'HEAD'
+
+	if (request.method === 'POST' && url.pathname === '/sms') {
+		const rateLimitStartedAt = performance.now()
+		const rateLimitResponse = await rateLimit(request, url.pathname)
+		timing.rateLimitDuration = performance.now() - rateLimitStartedAt
+		if (rateLimitResponse) return rateLimitResponse
+		return handlePublicTwilioSms(request, host, url, loadConfig)
+	}
 
 	if (host === APEX_HOST) {
 		return createRedirectResponse(
